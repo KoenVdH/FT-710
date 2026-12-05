@@ -1,0 +1,1818 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FT-710 DISPLAY firmware preview</title>
+<style>
+  :root { --bg: #0e1013; --panel: #171a1f; --line: #2a2f37; --text: #e6e8eb; --dim: #9aa3ad; --accent: #4da3ff; --ok: #3ccf7a; --warn: #ffb547; --bad: #ff6b6b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 20px 40px; }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: .2px; }
+  .sub { color: var(--dim); margin: 0 0 22px; }
+  #drop { border: 2px dashed var(--line); border-radius: 12px; padding: 46px 20px; text-align: center; background: var(--panel); transition: border-color .15s, background .15s; cursor: pointer; }
+  #drop.hover { border-color: var(--accent); background: #18222e; }
+  #drop strong { display: block; font-size: 18px; margin-bottom: 6px; }
+  #drop .hint { color: var(--dim); font-size: 14px; }
+  #drop.small { padding: 12px 16px; text-align: left; display: flex; align-items: center; gap: 12px; }
+  #drop.small strong { font-size: 15px; margin: 0; display: inline; }
+  #drop.small .hint { display: none; }
+  #info { margin: 14px 0 0; color: var(--dim); font-size: 14px; min-height: 20px; }
+  #info b { color: var(--text); font-weight: 600; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  #screenwrap { position: relative; margin-top: 16px; background: #000; border-radius: 8px; border: 1px solid var(--line); overflow: hidden; aspect-ratio: 800 / 480; display: none; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--dim); font-size: 15px; pointer-events: none; }
+  #bar { height: 4px; background: var(--line); margin-top: 10px; border-radius: 2px; overflow: hidden; display: none; }
+  #bar div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  #status { color: var(--dim); font-size: 13px; margin-top: 6px; min-height: 18px; font-variant-numeric: tabular-nums; }
+  #controls { display: none; margin-top: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .row { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: end; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .4px; }
+  input[type=number], select { background: #0f1216; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; font: inherit; font-size: 15px; }
+  input[type=number] { width: 130px; }
+  .check { flex-direction: row; align-items: center; gap: 8px; text-transform: none; letter-spacing: 0; font-size: 14px; color: var(--text); padding-bottom: 8px; }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 8px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+  button.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); font-weight: 500; }
+  button:disabled { opacity: .5; cursor: default; }
+  .spacer { flex: 1; }
+  details { margin-top: 26px; color: var(--dim); font-size: 14px; }
+  details summary { cursor: pointer; color: var(--text); }
+  details p, details li { margin: 8px 0; }
+  footer { margin-top: 26px; color: #6d7680; font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>FT-710 DISPLAY firmware preview</h1>
+  <p class="sub">Drop a Yaesu FT-710 DISPLAY firmware file and see the screen it draws. The firmware runs in an
+    emulated ARM processor inside this page. Nothing is uploaded.</p>
+
+  <div id="drop" tabindex="0">
+    <strong>Drop FT-710_DISPLAY_V….SFL here</strong>
+    <span class="hint">or click to choose a file. A decoded DISPLAY .bin works too, including modified images.</span>
+    <input id="file" type="file" accept=".sfl,.SFL,.bin" hidden>
+  </div>
+  <div id="info"></div>
+
+  <div id="screenwrap"><canvas id="screen" width="800" height="480"></canvas><div id="overlay"></div></div>
+  <div id="bar"><div></div></div>
+  <div id="status"></div>
+
+  <div id="controls">
+    <div class="row">
+      <label>VFO-A MHz <input id="fa" type="number" step="0.001" min="0.03" max="75" value="14.074"></label>
+      <label>Mode <select id="ma"></select></label>
+      <label>VFO-B MHz <input id="fb" type="number" step="0.001" min="0.03" max="75" value="7.074"></label>
+      <label>Mode <select id="mb"></select></label>
+      <label class="check"><input id="scope" type="checkbox"> made-up scope signals</label>
+      <span class="spacer"></span>
+      <button id="apply">Apply</button>
+      <button id="png" class="ghost">Save PNG</button>
+      <span id="pnghint" style="display:none;color:var(--dim);font-size:14px">Right-click the screen to save it as an image.</span>
+    </div>
+  </div>
+
+  <details>
+    <summary>How this works, and what it can't do</summary>
+    <p>The DISPLAY board of the FT-710 has a Renesas RZ/A1H (ARM Cortex-A9). This page decodes the .SFL file
+      (it checks the file's own checksum), then runs the firmware from its reset vector in an ARM interpreter
+      written in JavaScript. A small model of the chip's interrupt controller, timers, serial ports, DMA and
+      display controller lets it boot. The screen is put together from the display controller's layers, the way the chip does it.</p>
+    <p>The radio's MAIN processor is not emulated. A stand-in does the start-up handshake on the serial link
+      and sends a radio state: VFO frequencies and modes. Everything else on screen shows default values.</p>
+    <ul>
+      <li>Booting to the main screen takes about 400 million instructions: 5–10 seconds, depending on your computer.</li>
+      <li>Frequency and mode changes are sent live over the emulated serial link, the way MAIN would. Only the scope option restarts the boot.</li>
+      <li>The six keys along the bottom all read "CENTER", and the scope only shows made-up data.</li>
+      <li>No touch, knobs or keys. Tested with DISPLAY V01-08 (stock and SQ9PD-modified).</li>
+    </ul>
+  </details>
+  <footer>Independent project, not affiliated with or endorsed by Yaesu. No firmware is included in this page;
+    you supply your own file. It doesn't talk to a radio.</footer>
+</main>
+
+<script id="worker-src" type="text/plain">// ---- arm.js ----
+// Small ARMv7-A interpreter (Cortex-A9 subset) for the FT-710 DISPLAY firmware.
+// ARM (A32) and Thumb-2 (T32) integer instructions, banked modes, SVC/IRQ entry, CP15 as a register file.
+// No MMU (the firmware's translation table is a flat identity map), no caches, no VFP/NEON
+// (the firmware uses none). Unaligned word/halfword accesses are allowed (SCTLR.A = 0).
+// Works in browsers and Node (ES module, no dependencies).
+
+class EmuStop extends Error {}
+// A Thumb instruction skipped by its IT block is not counted (Unicorn/QEMU count it the same way).
+const SKIP = 1;
+
+const MB = 1 << 20;
+// bank index per mode: 0 usr/sys, 1 fiq, 2 irq, 3 svc, 4 abt, 5 und
+const BANK = new Int8Array(32).fill(-1);
+BANK[0x10] = 0; BANK[0x1F] = 0; BANK[0x11] = 1; BANK[0x12] = 2; BANK[0x13] = 3; BANK[0x17] = 4; BANK[0x1B] = 5;
+
+class ARM {
+  constructor(physSize) {
+    this.phys = new ArrayBuffer(physSize);
+    this.m8 = new Uint8Array(this.phys);
+    this.m16 = new Uint16Array(this.phys);
+    this.m32 = new Int32Array(this.phys);
+    this.map = new Int32Array(4096).fill(-1);   // 1 MB page -> offset into phys, -1 = not memory
+    this.mmioRead = (a, size) => 0;             // set by the machine
+    this.mmioWrite = (a, size, v) => {};
+    this.mmioBase = 0xE8000000;                 // addresses >= this that aren't memory go to mmio
+    this.r = new Int32Array(16);
+    this.pc = 0;
+    this.n = 0; this.z = 0; this.c = 0; this.v = 0; this.q = 0; this.ge = 0;
+    this.T = 0; this.it = 0;
+    this.mode = 0x13; this.ctl = 0x1C0;         // ctl = cpsr bits 9:6 (E A I F)
+    this.bankSP = new Int32Array(6); this.bankLR = new Int32Array(6); this.spsr = new Int32Array(6);
+    this.fiqR = new Int32Array(5); this.usrR = new Int32Array(5);
+    this.cp15 = new Map([
+      [0x0000, 0x410FC090], [0x0001, 0x80038003], [0x0005, 0x80000000],   // MIDR, CTR, MPIDR
+      [0x1001, 0x09000003],                                               // CLIDR
+      [0x0100, 0x00C50078],                                               // SCTLR
+    ]);
+    this.vbar = 0;
+    this.svcCount = 0;
+    this.extra = 0;    // instructions run past a slice end to finish an IT block
+    this.onSVC = null;
+    this.shc = 0;      // shifter carry out
+    this.lo = 0; this.hi = 0;
+  }
+
+  mapRegion(va, size, physOff) {
+    for (let i = 0; i < size; i += MB) this.map[((va + i) >>> 20)] = physOff + i;
+  }
+
+  stop(msg) { throw new EmuStop(msg); }
+
+  // ---------------- memory ----------------
+  read32(a) {
+    const b = this.map[a >>> 20];
+    if (b >= 0 && (a & 3) === 0) return this.m32[(b + (a & 0xFFFFF)) >> 2];
+    return this.read32s(a);
+  }
+  read32s(a) {
+    a >>>= 0;
+    const b = this.map[a >>> 20];
+    if (b >= 0) {
+      const o = b + (a & 0xFFFFF);
+      if (o + 3 < b + MB) return this.m8[o] | this.m8[o + 1] << 8 | this.m8[o + 2] << 16 | this.m8[o + 3] << 24;
+      return this.read8(a) | this.read8(a + 1) << 8 | this.read8(a + 2) << 16 | this.read8(a + 3) << 24;
+    }
+    if (a >= this.mmioBase) return this.mmioRead(a, 4) | 0;
+    this.stop(`unmapped read 0x${a.toString(16)} at PC ${this.pc.toString(16)}`);
+  }
+  read16(a) {
+    const b = this.map[a >>> 20];
+    if (b >= 0 && (a & 1) === 0) return this.m16[(b + (a & 0xFFFFF)) >> 1];
+    a >>>= 0;
+    if (b >= 0) return this.read8(a) | this.read8(a + 1) << 8;
+    if (a >= this.mmioBase) return this.mmioRead(a, 2) & 0xFFFF;
+    this.stop(`unmapped read 0x${a.toString(16)} at PC ${this.pc.toString(16)}`);
+  }
+  read8(a) {
+    const b = this.map[a >>> 20];
+    if (b >= 0) return this.m8[b + (a & 0xFFFFF)];
+    a >>>= 0;
+    if (a >= this.mmioBase) return this.mmioRead(a, 1) & 0xFF;
+    this.stop(`unmapped read 0x${a.toString(16)} at PC ${this.pc.toString(16)}`);
+  }
+  write32(a, v) {
+    const b = this.map[a >>> 20];
+    if (b >= 0 && (a & 3) === 0) { this.m32[(b + (a & 0xFFFFF)) >> 2] = v; return; }
+    this.write32s(a, v);
+  }
+  write32s(a, v) {
+    a >>>= 0;
+    const b = this.map[a >>> 20];
+    if (b >= 0) { this.write8(a, v); this.write8(a + 1, v >> 8); this.write8(a + 2, v >> 16); this.write8(a + 3, v >> 24); return; }
+    if (a >= this.mmioBase) { this.mmioWrite(a, 4, v >>> 0); return; }
+    this.stop(`unmapped write 0x${a.toString(16)} at PC ${this.pc.toString(16)}`);
+  }
+  write16(a, v) {
+    const b = this.map[a >>> 20];
+    if (b >= 0 && (a & 1) === 0) { this.m16[(b + (a & 0xFFFFF)) >> 1] = v; return; }
+    a >>>= 0;
+    if (b >= 0) { this.write8(a, v); this.write8(a + 1, v >> 8); return; }
+    if (a >= this.mmioBase) { this.mmioWrite(a, 2, v & 0xFFFF); return; }
+    this.stop(`unmapped write 0x${a.toString(16)} at PC ${this.pc.toString(16)}`);
+  }
+  write8(a, v) {
+    const b = this.map[a >>> 20];
+    if (b >= 0) { this.m8[b + (a & 0xFFFFF)] = v; return; }
+    a >>>= 0;
+    if (a >= this.mmioBase) { this.mmioWrite(a, 1, v & 0xFF); return; }
+    this.stop(`unmapped write 0x${a.toString(16)} at PC ${this.pc.toString(16)}`);
+  }
+  readBytes(a, n) { const o = new Uint8Array(n); for (let i = 0; i < n; i++) o[i] = this.read8(a + i); return o; }
+  writeBytes(a, data) { for (let i = 0; i < data.length; i++) this.write8(a + i, data[i]); }
+
+  // ---------------- status register / modes ----------------
+  getCPSR() {
+    return (this.n << 31 | this.z << 30 | this.c << 29 | this.v << 28 | this.q << 27 | (this.it & 3) << 25 |
+            this.ge << 16 | (this.it >> 2) << 10 | this.ctl | this.T << 5 | this.mode) >>> 0;
+  }
+  setMode(m) {
+    if (m === this.mode) return;
+    const ob = BANK[this.mode], nb = BANK[m];
+    if (nb < 0) this.stop(`bad mode ${m.toString(16)} at PC ${this.pc.toString(16)}`);
+    const r = this.r;
+    this.bankSP[ob] = r[13]; this.bankLR[ob] = r[14];
+    if (ob === 1 && nb !== 1) { for (let i = 0; i < 5; i++) { this.fiqR[i] = r[8 + i]; r[8 + i] = this.usrR[i]; } }
+    else if (nb === 1 && ob !== 1) { for (let i = 0; i < 5; i++) { this.usrR[i] = r[8 + i]; r[8 + i] = this.fiqR[i]; } }
+    r[13] = this.bankSP[nb]; r[14] = this.bankLR[nb];
+    this.mode = m;
+  }
+  setCPSR(v, mask) {            // MSR CPSR: mask bit 3 = flags, 0 = control
+    if (mask & 8) { this.n = v >>> 31; this.z = v >>> 30 & 1; this.c = v >>> 29 & 1; this.v = v >>> 28 & 1; this.q = v >>> 27 & 1; }
+    if (mask & 4) this.ge = v >>> 16 & 15;
+    // A (0x100) and F (0x40) can't be changed by software, as in QEMU's Cortex-A9 (SCR.AW/FW = 0)
+    if (mask & 2) this.ctl = (this.ctl & ~0x200) | (v & 0x200);                              // x field: E
+    if ((mask & 1) && this.mode !== 0x10) { this.ctl = (this.ctl & ~0x80) | (v & 0x80); this.setMode(v & 0x1F); }  // c field: I, mode
+  }
+  setCPSRAll(v) {               // exception return: everything, including T and IT
+    this.n = v >>> 31; this.z = v >>> 30 & 1; this.c = v >>> 29 & 1; this.v = v >>> 28 & 1; this.q = v >>> 27 & 1;
+    this.ge = v >>> 16 & 15; this.it = (v >>> 25 & 3) | (v >>> 10 & 0x3F) << 2;
+    this.ctl = (this.ctl & 0x140) | (v & 0x280); this.T = v >>> 5 & 1;
+    this.setMode(v & 0x1F);
+  }
+  getSPSR() { const b = BANK[this.mode]; return b > 0 ? this.spsr[b] >>> 0 : this.getCPSR(); }
+  setSPSR(v, mask) {
+    const b = BANK[this.mode]; if (b <= 0) return;
+    let m = 0; if (mask & 8) m |= 0xFF000000; if (mask & 4) m |= 0x00FF0000; if (mask & 2) m |= 0xFF00; if (mask & 1) m |= 0xFF;
+    this.spsr[b] = (this.spsr[b] & ~m) | (v & m);
+  }
+  // Exception entry the way the Python emulator does it: mode, IRQ masked, ARM state.
+  enter(mode, vecOff, lr) {
+    const old = this.getCPSR();
+    this.setMode(mode);
+    this.spsr[BANK[mode]] = old;
+    this.ctl |= 0x80; if (mode === 0x11) this.ctl |= 0x40;
+    this.T = 0; this.it = 0;
+    this.r[14] = lr;
+    this.pc = (this.vbar + vecOff) >>> 0;
+  }
+  exceptionReturn(target) {
+    this.setCPSRAll(this.getSPSR());
+    this.pc = (this.T ? target & ~1 : target & ~3) >>> 0;
+  }
+  bxWrite(v) {
+    if (v & 1) { this.T = 1; this.pc = (v & ~1) >>> 0; } else { this.T = 0; this.pc = (v & ~3) >>> 0; }
+  }
+
+  cond(c) {
+    switch (c) {
+      case 0: return this.z === 1;
+      case 1: return this.z === 0;
+      case 2: return this.c === 1;
+      case 3: return this.c === 0;
+      case 4: return this.n === 1;
+      case 5: return this.n === 0;
+      case 6: return this.v === 1;
+      case 7: return this.v === 0;
+      case 8: return this.c === 1 && this.z === 0;
+      case 9: return this.c === 0 || this.z === 1;
+      case 10: return this.n === this.v;
+      case 11: return this.n !== this.v;
+      case 12: return this.z === 0 && this.n === this.v;
+      case 13: return this.z === 1 || this.n !== this.v;
+      default: return true;
+    }
+  }
+
+  // ---------------- ALU helpers ----------------
+  shiftC(val, type, amt) {          // immediate shift (amt 0..31 with the usual 0 meanings)
+    switch (type) {
+      case 0: if (amt === 0) { this.shc = this.c; return val; } this.shc = (val >>> (32 - amt)) & 1; return val << amt;
+      case 1: if (amt === 0) { this.shc = val >>> 31; return 0; } this.shc = (val >>> (amt - 1)) & 1; return val >>> amt;
+      case 2: if (amt === 0) { this.shc = val >>> 31; return val >> 31; } this.shc = (val >> (amt - 1)) & 1; return val >> amt;
+      default:
+        if (amt === 0) { this.shc = val & 1; return (this.c << 31) | (val >>> 1); }
+        this.shc = (val >>> (amt - 1)) & 1; return (val >>> amt) | (val << (32 - amt));
+    }
+  }
+  shiftRegC(val, type, amt) {       // shift by register (amt 0..255)
+    if (amt === 0) { this.shc = this.c; return val; }
+    switch (type) {
+      case 0:
+        if (amt < 32) { this.shc = (val >>> (32 - amt)) & 1; return val << amt; }
+        this.shc = amt === 32 ? val & 1 : 0; return 0;
+      case 1:
+        if (amt < 32) { this.shc = (val >>> (amt - 1)) & 1; return val >>> amt; }
+        this.shc = amt === 32 ? val >>> 31 : 0; return 0;
+      case 2:
+        if (amt < 32) { this.shc = (val >> (amt - 1)) & 1; return val >> amt; }
+        this.shc = val >>> 31; return val >> 31;
+      default: {
+        const a = amt & 31;
+        if (a === 0) { this.shc = val >>> 31; return val; }
+        this.shc = (val >>> (a - 1)) & 1; return (val >>> a) | (val << (32 - a));
+      }
+    }
+  }
+  add(a, b, cin, S) {
+    const r = (a + b + cin) | 0;
+    if (S) {
+      this.n = r >>> 31; this.z = r === 0 ? 1 : 0;
+      this.c = ((a >>> 0) + (b >>> 0) + cin) > 0xFFFFFFFF ? 1 : 0;
+      this.v = ((a ^ r) & (b ^ r)) >>> 31;
+    }
+    return r;
+  }
+  nz(r) { this.n = r >>> 31; this.z = r === 0 ? 1 : 0; }
+
+  mul64(a, b, signed) {             // 32x32 -> 64, result in this.lo / this.hi
+    const ua = a >>> 0, ub = b >>> 0;
+    const al = ua & 0xFFFF, ah = ua >>> 16, bl = ub & 0xFFFF, bh = ub >>> 16;
+    const p0 = al * bl, mid = al * bh + ah * bl, p3 = ah * bh;
+    const low = p0 + (mid % 65536) * 65536;
+    let hi = p3 + Math.floor(mid / 65536) + Math.floor(low / 4294967296);
+    let lo = low % 4294967296;
+    if (signed) { if (a < 0) hi -= ub; if (b < 0) hi -= ua; }
+    this.lo = lo | 0; this.hi = (hi % 4294967296) | 0;
+  }
+  add64(lo, hi) {                   // this.lo/hi += hi:lo
+    const s = (this.lo >>> 0) + (lo >>> 0);
+    this.hi = (this.hi + hi + (s > 0xFFFFFFFF ? 1 : 0)) | 0; this.lo = s | 0;
+  }
+
+  // ---------------- run ----------------
+  // Execute exactly `count` instructions (or until a stop). Returns the number executed.
+  run(count) {
+    let i = 0;
+    try {
+      for (; i < count; i++) {
+        if (this.T) { if (this.stepThumb() === SKIP) i--; } else this.stepArm();
+      }
+      while (this.T && (this.it & 15)) { if (this.stepThumb() !== SKIP) this.extra++; }   // never stop inside an IT block (as Unicorn)
+    } catch (e) {
+      if (e instanceof EmuStop) { this.stopReason = e.message; return i; }
+      throw e;
+    }
+    return i;
+  }
+
+  // Same as run(), but calls fn(cpu) before every instruction (for comparing against another emulator).
+  runTraced(count, fn) {
+    let i = 0;
+    try {
+      for (; i < count; i++) { fn(this); if (this.T) { if (this.stepThumb() === SKIP) i--; } else this.stepArm(); }
+      while (this.T && (this.it & 15)) { fn(this); if (this.stepThumb() !== SKIP) this.extra++; }
+    } catch (e) {
+      if (e instanceof EmuStop) { this.stopReason = e.message; return i; }
+      throw e;
+    }
+    return i;
+  }
+
+  // ======================= ARM (A32) =======================
+  stepArm() {
+    const pc = this.pc, r = this.r;
+    const op = this.read32(pc);
+    this.pc = (pc + 4) >>> 0;
+    r[15] = pc + 8;
+    const cnd = op >>> 28;
+    if (cnd !== 14) {
+      if (cnd === 15) return this.armUncond(op, pc);
+      if (!this.cond(cnd)) return;
+    }
+    switch ((op >>> 25) & 7) {
+      case 0: return this.arm000(op, pc);
+      case 1: return this.arm001(op, pc);
+      case 2: return this.armLdSt(op, (op & 0xFFF));
+      case 3:
+        if (op & 0x10) return this.armMedia(op, pc);
+        return this.armLdSt(op, this.shiftC(r[op & 15], (op >>> 5) & 3, (op >>> 7) & 31));
+      case 4: return this.armLdm(op, pc);
+      case 5: {
+        if (op & 0x01000000) r[14] = pc + 4;
+        this.pc = (pc + 8 + ((op << 8) >> 6)) >>> 0;
+        return;
+      }
+      case 6: this.stop(`coprocessor load/store ${(op >>> 0).toString(16)} at ${pc.toString(16)}`);
+      case 7:
+        if (op & 0x01000000) {           // SVC
+          this.svcCount++;
+          this.enter(0x13, 0x08, pc + 4);
+          return;
+        }
+        if (op & 0x10) return this.armCoproc(op, pc);
+        this.stop(`CDP at ${pc.toString(16)}`);
+    }
+  }
+
+  armUncond(op, pc) {
+    if ((op & 0x0E000000) === 0x0A000000) {          // BLX imm
+      this.r[14] = pc + 4;
+      this.T = 1;
+      this.pc = (pc + 8 + ((op << 8) >> 6) + ((op >>> 23) & 2)) >>> 0;
+      return;
+    }
+    if ((op & 0x0D70F000) === 0x0550F000 || (op & 0x0D70F000) === 0x0510F000 || (op & 0x0D70F000) === 0x0450F000) return; // PLD/PLI
+    if ((op & 0x0FFFFF00) === 0x057FF000) return;     // CLREX/DSB/DMB/ISB
+    if ((op & 0x0FF1FE20) === 0x01000000) {           // CPS
+      if (op & 0x80000 && this.mode !== 0x10) {
+        const bits = (op & 0x80) ? 0x80 : 0;
+        if (op & 0x40000) this.ctl |= bits; else this.ctl &= ~bits;
+      }
+      if (op & 0x20000) this.setMode(op & 0x1F);
+      return;
+    }
+    this.stop(`unhandled unconditional ${(op >>> 0).toString(16)} at ${pc.toString(16)}`);
+  }
+
+  arm000(op, pc) {
+    const r = this.r;
+    if ((op & 0x90) === 0x90) {
+      // multiplies, swap/exclusive, extra load/store
+      if ((op & 0x60) === 0) {
+        if ((op & 0x0F800000) === 0) {                  // MUL/MLA/MLS/UMAAL
+          const d = (op >>> 16) & 15, a = r[(op >>> 12) & 15], m = r[(op >>> 8) & 15], n = r[op & 15];
+          const sub = (op >>> 21) & 7;
+          let v;
+          if (sub === 0) v = Math.imul(n, m);
+          else if (sub === 1) v = (Math.imul(n, m) + a) | 0;
+          else if (sub === 3) v = (a - Math.imul(n, m)) | 0;
+          else this.stop(`UMAAL at ${pc.toString(16)}`);
+          r[d] = v;
+          if (op & 0x100000) this.nz(v);
+          return;
+        }
+        if ((op & 0x0F800000) === 0x00800000) {         // UMULL/UMLAL/SMULL/SMLAL
+          const hiR = (op >>> 16) & 15, loR = (op >>> 12) & 15;
+          this.mul64(r[op & 15], r[(op >>> 8) & 15], op & 0x400000);
+          if (op & 0x200000) this.add64(r[loR], r[hiR]);
+          r[loR] = this.lo; r[hiR] = this.hi;
+          if (op & 0x100000) { this.n = this.hi >>> 31; this.z = (this.lo | this.hi) === 0 ? 1 : 0; }
+          return;
+        }
+        if ((op & 0x0F8000F0) === 0x01800090) {
+          // LDREX/STREX (word/dword/byte/half)
+          const n = r[(op >>> 16) & 15], t = (op >>> 12) & 15, sz = (op >>> 21) & 3;
+          if (op & 0x100000) {
+            if (sz === 0) r[t] = this.read32(n);
+            else if (sz === 1) { r[t] = this.read32(n); r[t + 1] = this.read32(n + 4); }
+            else if (sz === 2) r[t] = this.read8(n);
+            else r[t] = this.read16(n);
+          } else {
+            const v = op & 15;
+            if (sz === 0) this.write32(n, r[v]);
+            else if (sz === 1) { this.write32(n, r[v]); this.write32(n + 4, r[v + 1]); }
+            else if (sz === 2) this.write8(n, r[v]);
+            else this.write16(n, r[v]);
+            r[t] = 0;
+          }
+          return;
+        }
+        if ((op & 0x0FB00FF0) === 0x01000090) {         // SWP/SWPB
+          const n = r[(op >>> 16) & 15], t = (op >>> 12) & 15, m = r[op & 15];
+          if (op & 0x400000) { const v = this.read8(n); this.write8(n, m); r[t] = v; }
+          else { const v = this.read32(n); this.write32(n, m); r[t] = v; }
+          return;
+        }
+        this.stop(`unhandled ${(op >>> 0).toString(16)} at ${pc.toString(16)}`);
+      }
+      return this.armExtraLdSt(op, pc);
+    }
+    if ((op & 0x01900000) === 0x01000000) return this.armMisc(op, pc);  // TST..CMN without S: misc
+    // data processing, register operand
+    let b;
+    if (op & 0x10) b = this.shiftRegC(r[op & 15] + ((op & 15) === 15 ? 4 : 0), (op >>> 5) & 3, r[(op >>> 8) & 15] & 0xFF);
+    else b = this.shiftC(r[op & 15], (op >>> 5) & 3, (op >>> 7) & 31);
+    return this.armDP(op, b);
+  }
+
+  arm001(op, pc) {
+    const r = this.r;
+    if ((op & 0x01900000) === 0x01000000) {
+      const opc = (op >>> 20) & 0x1F;
+      if (opc === 0x10) { r[(op >>> 12) & 15] = (op & 0xFFF) | ((op >>> 4) & 0xF000); return; }    // MOVW
+      if (opc === 0x14) { const d = (op >>> 12) & 15; r[d] = (r[d] & 0xFFFF) | (((op & 0xFFF) | ((op >>> 4) & 0xF000)) << 16); return; } // MOVT
+      // MSR immediate / hints
+      const mask = (op >>> 16) & 15, rot = ((op >>> 8) & 15) * 2, imm = ((op & 0xFF) >>> rot) | ((op & 0xFF) << (32 - rot));
+      if (mask === 0 && !(op & 0x400000)) return;      // NOP/YIELD/WFE/WFI/SEV
+      if (op & 0x400000) this.setSPSR(rot ? imm : op & 0xFF, mask); else this.setCPSR(rot ? imm : op & 0xFF, mask);
+      return;
+    }
+    const rot = ((op >>> 8) & 15) * 2, im = op & 0xFF;
+    let b;
+    if (rot) { b = (im >>> rot) | (im << (32 - rot)); this.shc = b >>> 31; } else { b = im; this.shc = this.c; }
+    return this.armDP(op, b);
+  }
+
+  armDP(op, b) {
+    const r = this.r, S = op & 0x100000, d = (op >>> 12) & 15, a = r[(op >>> 16) & 15];
+    let res;
+    switch ((op >>> 21) & 15) {
+      case 0: res = a & b; break;
+      case 1: res = a ^ b; break;
+      case 2: res = this.add(a, ~b, 1, S && d !== 15); break;
+      case 3: res = this.add(b, ~a, 1, S && d !== 15); break;
+      case 4: res = this.add(a, b, 0, S && d !== 15); break;
+      case 5: res = this.add(a, b, this.c, S && d !== 15); break;
+      case 6: res = this.add(a, ~b, this.c, S && d !== 15); break;
+      case 7: res = this.add(b, ~a, this.c, S && d !== 15); break;
+      case 8: res = a & b; this.nz(res); this.c = this.shc; return;
+      case 9: res = a ^ b; this.nz(res); this.c = this.shc; return;
+      case 10: this.add(a, ~b, 1, 1); return;
+      case 11: this.add(a, b, 0, 1); return;
+      case 12: res = a | b; break;
+      case 13: res = b; break;
+      case 14: res = a & ~b; break;
+      default: res = ~b; break;
+    }
+    if (d === 15) {
+      if (S) this.exceptionReturn(res); else this.bxWrite(res);
+      return;
+    }
+    r[d] = res;
+    if (S) {
+      const o = (op >>> 21) & 15;
+      if (o < 2 || o >= 12) { this.nz(res); this.c = this.shc; }
+    }
+  }
+
+  armMisc(op, pc) {
+    const r = this.r;
+    const op2 = (op >>> 4) & 7, opc = (op >>> 21) & 3;
+    if ((op & 0x80) && !(op & 0x10)) {                  // halfword multiplies SMLAxy / SMULxy / SMLAWy / SMULWy / SMLALxy
+      const d = (op >>> 16) & 15, acc = r[(op >>> 12) & 15], m = r[(op >>> 8) & 15], n = r[op & 15];
+      const x = (op >>> 5) & 1, y = (op >>> 6) & 1;
+      const nh = x ? n >> 16 : (n << 16) >> 16, mh = y ? m >> 16 : (m << 16) >> 16;
+      const kind = (op >>> 21) & 3;
+      if (kind === 3) { r[d] = Math.imul(nh, mh); return; }                       // SMULxy
+      if (kind === 0) { const p = Math.imul(nh, mh), s = (p + acc) | 0; if (((p ^ s) & (acc ^ s)) < 0) this.q = 1; r[d] = s; return; } // SMLAxy
+      this.stop(`halfword multiply ${(op >>> 0).toString(16)} at ${pc.toString(16)}`);
+    }
+    switch (op2) {
+      case 0:
+        if (opc & 1) {                                  // MSR register
+          const mask = (op >>> 16) & 15, v = r[op & 15];
+          if (op & 0x400000) this.setSPSR(v, mask); else this.setCPSR(v, mask);
+        } else {                                        // MRS
+          r[(op >>> 12) & 15] = (op & 0x400000) ? this.getSPSR() : this.getCPSR();
+        }
+        return;
+      case 1:
+        if (opc === 1) { this.bxWrite(r[op & 15]); return; }                       // BX
+        if (opc === 3) { r[(op >>> 12) & 15] = Math.clz32(r[op & 15]); return; }    // CLZ
+        break;
+      case 3:
+        if (opc === 1) { const t = r[op & 15]; r[14] = pc + 4; this.bxWrite(t); return; } // BLX reg
+        break;
+      case 5: {                                          // QADD/QSUB/QDADD/QDSUB
+        const a = r[op & 15], b = r[(op >>> 16) & 15], d = (op >>> 12) & 15;
+        const sat = (x) => { if (x > 0x7FFFFFFF) { this.q = 1; return 0x7FFFFFFF; } if (x < -0x80000000) { this.q = 1; return -0x80000000; } return x; };
+        const bb = (opc & 2) ? sat(b * 2) : b;
+        r[d] = sat((opc & 1) ? a - bb : a + bb);
+        return;
+      }
+      case 7: this.stop(`BKPT at ${pc.toString(16)}`);
+    }
+    this.stop(`unhandled misc ${(op >>> 0).toString(16)} at ${pc.toString(16)}`);
+  }
+
+  armLdSt(op, off) {                // LDR/STR/LDRB/STRB
+    const r = this.r, nR = (op >>> 16) & 15, t = (op >>> 12) & 15;
+    const P = op & 0x1000000, U = op & 0x800000, B = op & 0x400000, W = op & 0x200000, L = op & 0x100000;
+    const base = r[nR], off2 = U ? off : -off;
+    const addr = P ? (base + off2) | 0 : base;
+    if (L) {
+      const v = B ? this.read8(addr) : this.read32(addr);
+      if (!P || W) r[nR] = (base + off2) | 0;
+      if (t === 15) this.bxWrite(v); else r[t] = v;
+    } else {
+      const v = t === 15 ? r[15] + 4 : r[t];
+      if (B) this.write8(addr, v); else this.write32(addr, v);
+      if (!P || W) r[nR] = (base + off2) | 0;
+    }
+  }
+
+  armExtraLdSt(op, pc) {            // LDRH/STRH/LDRSB/LDRSH/LDRD/STRD
+    const r = this.r, nR = (op >>> 16) & 15, t = (op >>> 12) & 15;
+    const P = op & 0x1000000, U = op & 0x800000, W = op & 0x200000, L = op & 0x100000;
+    const off = (op & 0x400000) ? ((op >>> 4) & 0xF0) | (op & 15) : r[op & 15];
+    const base = r[nR], nb = (U ? base + off : base - off) | 0;
+    const addr = P ? nb : base;
+    const kind = (op >>> 5) & 3;
+    if (L) {
+      let v;
+      if (kind === 1) v = this.read16(addr);
+      else if (kind === 2) v = (this.read8(addr) << 24) >> 24;
+      else v = (this.read16(addr) << 16) >> 16;
+      if (!P || W) r[nR] = nb;
+      r[t] = v;
+    } else if (kind === 1) {
+      this.write16(addr, r[t]);
+      if (!P || W) r[nR] = nb;
+    } else if (kind === 2) {                            // LDRD
+      const lo = this.read32(addr), hi = this.read32(addr + 4);
+      if (!P || W) r[nR] = nb;
+      r[t] = lo; r[t + 1] = hi;
+    } else {                                            // STRD
+      this.write32(addr, r[t]); this.write32(addr + 4, r[t + 1]);
+      if (!P || W) r[nR] = nb;
+    }
+  }
+
+  armLdm(op, pc) {
+    const r = this.r, nR = (op >>> 16) & 15, list = op & 0xFFFF;
+    const P = op & 0x1000000, U = op & 0x800000, S = op & 0x400000, W = op & 0x200000, L = op & 0x100000;
+    let cnt = 0; for (let x = list; x; x &= x - 1) cnt++;
+    const base = r[nR];
+    // IA: base; IB: base+4; DA: base-4*cnt+4; DB: base-4*cnt
+    let addr = U ? (P ? base + 4 : base) : (P ? base - 4 * cnt : base - 4 * cnt + 4);
+    const nb = (U ? base + 4 * cnt : base - 4 * cnt) | 0;
+    const userBank = S && !(L && (list & 0x8000));
+    const oldMode = this.mode;
+    if (userBank) this.setMode(0x1F);
+    if (L) {
+      for (let i = 0; i < 15; i++) if (list & (1 << i)) { r[i] = this.read32(addr); addr += 4; }
+      if (W && (list & (1 << nR)) === 0) r[nR] = nb;
+      if (userBank) this.setMode(oldMode);
+      if (list & 0x8000) {
+        const v = this.read32(addr);
+        if (S) this.exceptionReturn(v); else this.bxWrite(v);
+      }
+    } else {
+      for (let i = 0; i < 16; i++) if (list & (1 << i)) { this.write32(addr, i === 15 ? pc + 12 : r[i]); addr += 4; }
+      if (userBank) this.setMode(oldMode);
+      if (W) r[nR] = nb;
+    }
+  }
+
+  armMedia(op, pc) {
+    const r = this.r;
+    const op1 = (op >>> 20) & 0x1F, op2 = (op >>> 5) & 7;
+    const d = (op >>> 12) & 15, n = (op >>> 16) & 15, m = op & 15;
+    if ((op1 & 0x18) === 0x08) {                         // packing, unpacking, saturation, reversal
+      if (op2 === 3 && (op1 & 0x18) === 0x08) {          // extend (+add)
+        const rot = ((op >>> 10) & 3) * 8, v = rot ? (r[m] >>> rot) | (r[m] << (32 - rot)) : r[m];
+        const add = n === 15 ? 0 : r[n];
+        switch (op1 & 7) {
+          case 2: r[d] = (add + ((v << 24) >> 24)) | 0; return;   // SXTB/SXTAB
+          case 3: r[d] = (add + ((v << 16) >> 16)) | 0; return;   // SXTH/SXTAH
+          case 6: r[d] = (add + (v & 0xFF)) | 0; return;          // UXTB/UXTAB
+          case 7: r[d] = (add + (v & 0xFFFF)) | 0; return;        // UXTH/UXTAH
+          case 0: { const lo = ((add & 0xFFFF) + ((v << 24) >> 24)) & 0xFFFF, hi = ((add >>> 16) + ((v << 8) >> 24)) & 0xFFFF; r[d] = lo | hi << 16; return; } // SXTB16
+          case 4: { const lo = ((add & 0xFFFF) + (v & 0xFF)) & 0xFFFF, hi = ((add >>> 16) + ((v >>> 16) & 0xFF)) & 0xFFFF; r[d] = lo | hi << 16; return; } // UXTB16
+        }
+      }
+      if (op1 === 0x0B && op2 === 1) { const v = r[m]; r[d] = (v >>> 24) | ((v >>> 8) & 0xFF00) | ((v << 8) & 0xFF0000) | (v << 24); return; } // REV
+      if (op1 === 0x0B && op2 === 5) { const v = r[m]; r[d] = ((v >>> 8) & 0x00FF00FF) | ((v << 8) & 0xFF00FF00); return; }                 // REV16
+      if (op1 === 0x0F && op2 === 5) { const v = r[m]; r[d] = (((v & 0xFF) << 24) >> 16) | ((v >>> 8) & 0xFF); return; }                   // REVSH
+      if (op1 === 0x0F && op2 === 1) { let v = r[m] >>> 0, o = 0; for (let i = 0; i < 32; i++) { o = (o << 1) | (v & 1); v >>>= 1; } r[d] = o; return; } // RBIT
+      if ((op1 & 0x1A) === 0x0A && (op2 & 1) === 0) {   // SSAT / USAT
+        const sh = (op >>> 6) & 1, amt = (op >>> 7) & 31;
+        const v = sh ? (amt === 0 ? r[n === 15 ? m : m] >> 31 : r[m] >> amt) : r[m] << amt;
+        const sat = (op >>> 16) & 31;
+        if (op1 & 4) { const max = sat === 31 ? 0x7FFFFFFF : (1 << sat) - 1; r[d] = v < 0 ? (this.q = 1, 0) : v > max ? (this.q = 1, max) : v; }
+        else { const max = (1 << sat) - 1, min = -(1 << sat); r[d] = v > max ? (this.q = 1, max) : v < min ? (this.q = 1, min) : v; }
+        return;
+      }
+      if (op1 === 0x08 && (op2 & 1) === 0) {             // PKHBT/PKHTB
+        const amt = (op >>> 7) & 31;
+        if (op2 & 2) { const v = amt === 0 ? r[m] >> 31 : r[m] >> amt; r[d] = (r[n] & 0xFFFF0000) | (v & 0xFFFF); }
+        else r[d] = (r[n] & 0xFFFF) | ((r[m] << amt) & 0xFFFF0000);
+        return;
+      }
+    }
+    if ((op1 & 0x18) === 0x00 && op1 !== 0) return this.parallel(op1 & 7, op2, r[n], r[m], d, pc, op);
+    if (op1 === 0x18 && op2 === 0) {                     // USAD8 / USADA8
+      let s = 0; for (let i = 0; i < 32; i += 8) s += Math.abs(((r[m] >>> i) & 0xFF) - ((r[n] >>> i) & 0xFF));
+      const ra = (op >>> 12) & 15;
+      r[(op >>> 16) & 15] = (s + (ra === 15 ? 0 : r[ra])) | 0; return;
+    }
+    if ((op1 & 0x1A) === 0x1A && (op2 & 3) === 2) {     // SBFX / UBFX
+      const lsb = (op >>> 7) & 31, w = ((op >>> 16) & 31) + 1, v = r[m];
+      const sh = v << (32 - lsb - w);
+      r[d] = (op1 & 4) ? sh >>> (32 - w) : sh >> (32 - w);
+      return;
+    }
+    if ((op1 & 0x1E) === 0x1C && (op2 & 3) === 0) {     // BFC / BFI
+      const lsb = (op >>> 7) & 31, msb = (op >>> 16) & 31;
+      if (msb >= lsb) {
+        const w = msb - lsb + 1, mask = (w === 32 ? -1 : ((1 << w) - 1)) << lsb;
+        const src = m === 15 ? 0 : r[m] << lsb;
+        r[d] = (r[d] & ~mask) | (src & mask);
+      }
+      return;
+    }
+    if (op1 === 0x1F && op2 === 7) this.stop(`UDF at ${pc.toString(16)}`);
+    if ((op1 & 0x18) === 0x10) return this.armSignedMul(op, pc);
+    this.stop(`unhandled media ${(op >>> 0).toString(16)} at ${pc.toString(16)}`);
+  }
+
+  armSignedMul(op, pc) {
+    this.stop(`unhandled signed multiply ${(op >>> 0).toString(16)} at ${pc.toString(16)}`);
+  }
+
+  // parallel add/subtract. kind: 1 S, 2 Q, 3 SH, 5 U, 6 UQ, 7 UH ; op2: 0 ADD16 1 ASX 2 SAX 3 SUB16 4 ADD8 7 SUB8
+  parallel(kind, op2, a, b, d, pc, op) {
+    if ((kind === 5 || kind === 6) && (op2 === 4 || op2 === 7)) {
+      let res = 0, ge = 0;
+      for (let i = 0; i < 4; i++) {
+        const x = (a >>> (8 * i)) & 0xFF, y = (b >>> (8 * i)) & 0xFF;
+        let s = op2 === 4 ? x + y : x - y;
+        if (kind === 6) s = s < 0 ? 0 : s > 255 ? 255 : s;
+        else if (op2 === 4 ? s > 255 : s >= 0) ge |= 1 << i;
+        res |= (s & 0xFF) << (8 * i);
+      }
+      this.r[d] = res;
+      if (kind === 5) this.ge = ge;
+      return;
+    }
+    this.stop(`unhandled parallel add/sub ${(op >>> 0).toString(16)} at ${pc.toString(16)}`);
+  }
+
+  armCoproc(op, pc) {               // MCR / MRC
+    const cp = (op >>> 8) & 15, t = (op >>> 12) & 15;
+    if (cp !== 15) { if (op & 0x100000) this.r[t] = 0; return; }
+    const key = ((op >>> 21) & 7) << 12 | ((op >>> 16) & 15) << 8 | (op & 15) << 4 | ((op >>> 5) & 7);
+    if (op & 0x100000) {
+      let v;
+      if (key === 0x1000) v = (this.cp15.get(0x2000) || 0) & 1 ? 0x200FE019 : 0xE00FE019;  // CCSIDR by CSSELR
+      else v = this.cp15.get(key) || 0;
+      if (t === 15) { this.n = v >>> 31; this.z = v >>> 30 & 1; this.c = v >>> 29 & 1; this.v = v >>> 28 & 1; }
+      else this.r[t] = v;
+    } else {
+      const v = this.r[t];
+      if (key === 0x0C00) this.vbar = v >>> 0;           // VBAR
+      if ((key >> 8 & 15) === 7 || (key >> 8 & 15) === 8) return;  // cache / TLB maintenance
+      this.cp15.set(key, v);
+    }
+  }
+
+  // ======================= Thumb (T32) =======================
+  stepThumb() {
+    const pc = this.pc, r = this.r;
+    const hw = this.read16(pc);
+    r[15] = pc + 4;
+    const it = this.it;
+    if ((hw >>> 11) >= 0x1D) {
+      const hw2 = this.read16(pc + 2);
+      this.pc = (pc + 4) >>> 0;
+      if (it & 15) {
+        this.it = (it & 7) === 0 ? 0 : (it & 0xE0) | ((it << 1) & 0x1F);
+        if (!this.cond(it >>> 4)) return SKIP;
+      }
+      return this.thumb32(hw, hw2, pc, (it & 15) !== 0);
+    }
+    this.pc = (pc + 2) >>> 0;
+    if (it & 15) {
+      this.it = (it & 7) === 0 ? 0 : (it & 0xE0) | ((it << 1) & 0x1F);
+      if (!this.cond(it >>> 4)) return SKIP;
+      return this.thumb16(hw, pc, false);
+    }
+    return this.thumb16(hw, pc, true);
+  }
+
+  thumb16(hw, pc, S) {
+    const r = this.r;
+    switch (hw >>> 11) {
+      case 0: case 1: case 2: {                       // LSL/LSR/ASR imm
+        const d = hw & 7, v = this.shiftC(r[(hw >>> 3) & 7], hw >>> 11, (hw >>> 6) & 31);
+        r[d] = v; if (S) { this.nz(v); this.c = this.shc; }
+        return;
+      }
+      case 3: {                                       // ADD/SUB reg/imm3
+        const d = hw & 7, a = r[(hw >>> 3) & 7], b = (hw & 0x400) ? (hw >>> 6) & 7 : r[(hw >>> 6) & 7];
+        r[d] = (hw & 0x200) ? this.add(a, ~b, 1, S) : this.add(a, b, 0, S);
+        return;
+      }
+      case 4: { const d = (hw >>> 8) & 7, v = hw & 0xFF; r[d] = v; if (S) this.nz(v); return; }   // MOV imm
+      case 5: this.add(r[(hw >>> 8) & 7], ~(hw & 0xFF), 1, 1); return;                          // CMP imm
+      case 6: { const d = (hw >>> 8) & 7; r[d] = this.add(r[d], hw & 0xFF, 0, S); return; }      // ADD imm8
+      case 7: { const d = (hw >>> 8) & 7; r[d] = this.add(r[d], ~(hw & 0xFF), 1, S); return; }   // SUB imm8
+      case 8:
+        if (!(hw & 0x400)) return this.thumbDP16(hw, S);
+        {
+          const d = (hw & 7) | ((hw >>> 4) & 8), m = (hw >>> 3) & 15;
+          switch ((hw >>> 8) & 3) {
+            case 0: { const v = (r[d] + r[m]) | 0; if (d === 15) this.pc = (v & ~1) >>> 0; else r[d] = v; return; }
+            case 1: this.add(r[d], ~r[m], 1, 1); return;
+            case 2: if (d === 15) this.pc = (r[m] & ~1) >>> 0; else r[d] = r[m]; return;
+            default: {
+              const t = r[m];
+              if (hw & 0x80) r[14] = (pc + 2) | 1;
+              this.bxWrite(t);
+              return;
+            }
+          }
+        }
+      case 9: r[(hw >>> 8) & 7] = this.read32(((pc + 4) & ~3) + (hw & 0xFF) * 4); return;          // LDR literal
+      case 10: case 11: {                             // load/store register offset
+        const t = hw & 7, a = (r[(hw >>> 3) & 7] + r[(hw >>> 6) & 7]) | 0;
+        switch ((hw >>> 9) & 7) {
+          case 0: this.write32(a, r[t]); return;
+          case 1: this.write16(a, r[t]); return;
+          case 2: this.write8(a, r[t]); return;
+          case 3: r[t] = (this.read8(a) << 24) >> 24; return;
+          case 4: r[t] = this.read32(a); return;
+          case 5: r[t] = this.read16(a); return;
+          case 6: r[t] = this.read8(a); return;
+          default: r[t] = (this.read16(a) << 16) >> 16; return;
+        }
+      }
+      case 12: this.write32(r[(hw >>> 3) & 7] + ((hw >>> 4) & 0x7C), r[hw & 7]); return;
+      case 13: r[hw & 7] = this.read32(r[(hw >>> 3) & 7] + ((hw >>> 4) & 0x7C)); return;
+      case 14: this.write8(r[(hw >>> 3) & 7] + ((hw >>> 6) & 31), r[hw & 7]); return;
+      case 15: r[hw & 7] = this.read8(r[(hw >>> 3) & 7] + ((hw >>> 6) & 31)); return;
+      case 16: this.write16(r[(hw >>> 3) & 7] + ((hw >>> 5) & 0x3E), r[hw & 7]); return;
+      case 17: r[hw & 7] = this.read16(r[(hw >>> 3) & 7] + ((hw >>> 5) & 0x3E)); return;
+      case 18: this.write32(r[13] + (hw & 0xFF) * 4, r[(hw >>> 8) & 7]); return;
+      case 19: r[(hw >>> 8) & 7] = this.read32(r[13] + (hw & 0xFF) * 4); return;
+      case 20: r[(hw >>> 8) & 7] = ((pc + 4) & ~3) + (hw & 0xFF) * 4; return;                      // ADR
+      case 21: r[(hw >>> 8) & 7] = (r[13] + (hw & 0xFF) * 4) | 0; return;                           // ADD Rd, SP, imm
+      case 22: case 23: return this.thumbMisc16(hw, pc, S);
+      case 24: {                                      // STMIA Rn!
+        const n = (hw >>> 8) & 7; let a = r[n];
+        for (let i = 0; i < 8; i++) if (hw & (1 << i)) { this.write32(a, r[i]); a = (a + 4) | 0; }
+        r[n] = a; return;
+      }
+      case 25: {                                      // LDMIA Rn(!)
+        const n = (hw >>> 8) & 7; let a = r[n];
+        for (let i = 0; i < 8; i++) if (hw & (1 << i)) { r[i] = this.read32(a); a = (a + 4) | 0; }
+        if (!(hw & (1 << n))) r[n] = a;
+        return;
+      }
+      case 26: case 27: {
+        const c = (hw >>> 8) & 15;
+        if (c === 15) { this.svcCount++; this.enter(0x13, 0x08, pc + 2); return; }
+        if (c === 14) this.stop(`UDF at ${pc.toString(16)}`);
+        if (this.cond(c)) this.pc = (pc + 4 + ((hw << 24) >> 23)) >>> 0;
+        return;
+      }
+      case 28: this.pc = (pc + 4 + ((hw << 21) >> 20)) >>> 0; return;                               // B
+    }
+    this.stop(`unhandled thumb16 ${hw.toString(16)} at ${pc.toString(16)}`);
+  }
+
+  thumbDP16(hw, S) {
+    const r = this.r, d = hw & 7, m = r[(hw >>> 3) & 7], a = r[d];
+    let v;
+    switch ((hw >>> 6) & 15) {
+      case 0: v = a & m; break;
+      case 1: v = a ^ m; break;
+      case 2: v = this.shiftRegC(a, 0, m & 0xFF); r[d] = v; if (S) { this.nz(v); this.c = this.shc; } return;
+      case 3: v = this.shiftRegC(a, 1, m & 0xFF); r[d] = v; if (S) { this.nz(v); this.c = this.shc; } return;
+      case 4: v = this.shiftRegC(a, 2, m & 0xFF); r[d] = v; if (S) { this.nz(v); this.c = this.shc; } return;
+      case 5: r[d] = this.add(a, m, this.c, S); return;
+      case 6: r[d] = this.add(a, ~m, this.c, S); return;
+      case 7: v = this.shiftRegC(a, 3, m & 0xFF); r[d] = v; if (S) { this.nz(v); this.c = this.shc; } return;
+      case 8: this.nz(a & m); return;
+      case 9: r[d] = this.add(0, ~m, 1, S); return;
+      case 10: this.add(a, ~m, 1, 1); return;
+      case 11: this.add(a, m, 0, 1); return;
+      case 12: v = a | m; break;
+      case 13: v = Math.imul(a, m); break;
+      case 14: v = a & ~m; break;
+      default: v = ~m; break;
+    }
+    r[d] = v; if (S) this.nz(v);
+  }
+
+  thumbMisc16(hw, pc, S) {
+    const r = this.r;
+    switch ((hw >>> 8) & 15) {
+      case 0: r[13] = (hw & 0x80) ? r[13] - (hw & 0x7F) * 4 : r[13] + (hw & 0x7F) * 4; return;
+      case 1: case 3: case 9: case 11: {              // CBZ / CBNZ
+        const v = r[hw & 7], nz = hw & 0x800;
+        if ((v !== 0) === !!nz) this.pc = (pc + 4 + (((hw >>> 3) & 31) << 1) + ((hw & 0x200) >>> 3)) >>> 0;
+        return;
+      }
+      case 2: {
+        const d = hw & 7, m = r[(hw >>> 3) & 7];
+        switch ((hw >>> 6) & 3) {
+          case 0: r[d] = (m << 16) >> 16; return;
+          case 1: r[d] = (m << 24) >> 24; return;
+          case 2: r[d] = m & 0xFFFF; return;
+          default: r[d] = m & 0xFF; return;
+        }
+      }
+      case 4: case 5: {                               // PUSH
+        const list = (hw & 0xFF) | ((hw & 0x100) << 6);
+        let cnt = 0; for (let x = list; x; x &= x - 1) cnt++;
+        let a = (r[13] - 4 * cnt) | 0; r[13] = a;
+        for (let i = 0; i < 15; i++) if (list & (1 << i)) { this.write32(a, r[i]); a += 4; }
+        return;
+      }
+      case 6:
+        if ((hw & 0xFFE8) === 0xB660) {                // CPS
+          if (this.mode !== 0x10) {
+            const bits = (hw & 2) ? 0x80 : 0;
+            if (hw & 0x10) this.ctl |= bits; else this.ctl &= ~bits;
+          }
+          return;
+        }
+        break;
+      case 10: {
+        const d = hw & 7, v = r[(hw >>> 3) & 7];
+        switch ((hw >>> 6) & 3) {
+          case 0: r[d] = (v >>> 24) | ((v >>> 8) & 0xFF00) | ((v << 8) & 0xFF0000) | (v << 24); return;
+          case 1: r[d] = ((v >>> 8) & 0x00FF00FF) | ((v << 8) & 0xFF00FF00); return;
+          case 3: r[d] = (((v & 0xFF) << 24) >> 16) | ((v >>> 8) & 0xFF); return;
+        }
+        break;
+      }
+      case 12: case 13: {                             // POP
+        let a = r[13];
+        for (let i = 0; i < 8; i++) if (hw & (1 << i)) { r[i] = this.read32(a); a = (a + 4) | 0; }
+        if (hw & 0x100) { const v = this.read32(a); a = (a + 4) | 0; r[13] = a; this.bxWrite(v); return; }
+        r[13] = a; return;
+      }
+      case 14: this.stop(`BKPT at ${pc.toString(16)}`);
+      case 15:
+        if (hw & 15) { this.it = hw & 0xFF; return; }  // IT
+        return;                                        // NOP / hints
+    }
+    this.stop(`unhandled thumb16 misc ${hw.toString(16)} at ${pc.toString(16)}`);
+  }
+
+  thumbExpandImm(imm12) {
+    if ((imm12 >>> 10) === 0) {
+      const b = imm12 & 0xFF;
+      this.shc = this.c;
+      switch ((imm12 >>> 8) & 3) {
+        case 0: return b;
+        case 1: return b | b << 16;
+        case 2: return b << 8 | b << 24;
+        default: return b | b << 8 | b << 16 | b << 24;
+      }
+    }
+    const un = 0x80 | (imm12 & 0x7F), rot = imm12 >>> 7;
+    const v = (un >>> rot) | (un << (32 - rot));
+    this.shc = v >>> 31;
+    return v;
+  }
+
+  // T32 data processing (modified immediate or shifted register). b and this.shc already computed.
+  thumbDP32(op, S, nR, d, b) {
+    const r = this.r, a = r[nR];
+    let v;
+    switch (op) {
+      case 0: v = a & b; if (d === 15 && S) { this.nz(v); this.c = this.shc; return; } break;     // AND/TST
+      case 1: v = a & ~b; break;
+      case 2: v = nR === 15 ? b : a | b; break;                                                    // ORR/MOV
+      case 3: v = nR === 15 ? ~b : a | ~b; break;                                                  // ORN/MVN
+      case 4: v = a ^ b; if (d === 15 && S) { this.nz(v); this.c = this.shc; return; } break;     // EOR/TEQ
+      case 8: if (d === 15 && S) { this.add(a, b, 0, 1); return; } r[d] = this.add(a, b, 0, S); return;
+      case 10: r[d] = this.add(a, b, this.c, S); return;
+      case 11: r[d] = this.add(a, ~b, this.c, S); return;
+      case 13: if (d === 15 && S) { this.add(a, ~b, 1, 1); return; } r[d] = this.add(a, ~b, 1, S); return;
+      case 14: r[d] = this.add(b, ~a, 1, S); return;
+      default: this.stop(`unhandled T32 data-processing op ${op} at ${this.pc.toString(16)}`);
+    }
+    r[d] = v;
+    if (S) { this.nz(v); this.c = this.shc; }
+  }
+
+  thumb32(hw1, hw2, pc, inIT) {
+    const r = this.r;
+    const op1 = (hw1 >>> 11) & 3;
+    if (op1 === 1) {
+      if ((hw1 & 0x600) === 0) {
+        if (!(hw1 & 0x40)) {                           // LDM/STM
+          const nR = hw1 & 15, W = hw1 & 0x20, L = hw1 & 0x10, kind = (hw1 >>> 7) & 3;
+          const list = hw2;
+          let cnt = 0; for (let x = list; x; x &= x - 1) cnt++;
+          const base = r[nR];
+          if (kind !== 1 && kind !== 2) this.stop(`SRS/RFE at ${pc.toString(16)}`);
+          let a = kind === 1 ? base : base - 4 * cnt;
+          const nb = (kind === 1 ? base + 4 * cnt : base - 4 * cnt) | 0;
+          if (L) {
+            for (let i = 0; i < 15; i++) if (list & (1 << i)) { r[i] = this.read32(a); a += 4; }
+            if (W && !(list & (1 << nR))) r[nR] = nb;
+            if (list & 0x8000) this.bxWrite(this.read32(a));
+          } else {
+            for (let i = 0; i < 15; i++) if (list & (1 << i)) { this.write32(a, r[i]); a += 4; }
+            if (W) r[nR] = nb;
+          }
+          return;
+        }
+        // load/store dual, exclusive, table branch
+        const o1 = (hw1 >>> 7) & 3, o2 = (hw1 >>> 4) & 3, nR = hw1 & 15, t = hw2 >>> 12;
+        if (o1 === 0 && o2 === 0) { this.write32(r[nR] + (hw2 & 0xFF) * 4, r[t]); r[(hw2 >>> 8) & 15] = 0; return; }  // STREX
+        if (o1 === 0 && o2 === 1) { r[t] = this.read32(r[nR] + (hw2 & 0xFF) * 4); return; }                          // LDREX
+        if (o1 === 1 && o2 === 1) {
+          const op3 = (hw2 >>> 4) & 15;
+          if (op3 === 0) { this.pc = (pc + 4 + 2 * this.read8(r[nR] + r[hw2 & 15])) >>> 0; return; }                  // TBB
+          if (op3 === 1) { this.pc = (pc + 4 + 2 * this.read16(r[nR] + 2 * r[hw2 & 15])) >>> 0; return; }             // TBH
+          if (op3 === 4) { r[t] = this.read8(r[nR]); return; }
+          if (op3 === 5) { r[t] = this.read16(r[nR]); return; }
+          this.stop(`unhandled exclusive ${hw1.toString(16)} ${hw2.toString(16)} at ${pc.toString(16)}`);
+        }
+        if (o1 === 1 && o2 === 0) {
+          const op3 = (hw2 >>> 4) & 15;
+          if (op3 === 4) { this.write8(r[nR], r[t]); r[hw2 & 15] = 0; return; }
+          if (op3 === 5) { this.write16(r[nR], r[t]); r[hw2 & 15] = 0; return; }
+          this.stop(`unhandled exclusive ${hw1.toString(16)} ${hw2.toString(16)} at ${pc.toString(16)}`);
+        }
+        {                                              // LDRD/STRD
+          const P = hw1 & 0x100, U = hw1 & 0x80, W = hw1 & 0x20, L = hw1 & 0x10, t2 = (hw2 >>> 8) & 15;
+          const off = (hw2 & 0xFF) * 4;
+          const base = nR === 15 ? (pc + 4) & ~3 : r[nR];
+          const nb = (U ? base + off : base - off) | 0, a = P ? nb : base;
+          if (L) { const lo = this.read32(a), hi = this.read32(a + 4); if (W) r[nR] = nb; r[t] = lo; r[t2] = hi; }
+          else { this.write32(a, r[t]); this.write32(a + 4, r[t2]); if (W) r[nR] = nb; }
+          return;
+        }
+      }
+      if ((hw1 & 0x600) === 0x200) {                   // data processing, shifted register
+        const op = (hw1 >>> 5) & 15, S = hw1 & 0x10, nR = hw1 & 15, d = (hw2 >>> 8) & 15;
+        const amt = ((hw2 >>> 10) & 0x1C) | ((hw2 >>> 6) & 3), type = (hw2 >>> 4) & 3;
+        if (op === 6) {                                // PKHBT/PKHTB
+          const m = r[hw2 & 15];
+          if (type & 2) { const v = amt === 0 ? m >> 31 : m >> amt; r[d] = (r[nR] & 0xFFFF0000) | (v & 0xFFFF); }
+          else r[d] = (r[nR] & 0xFFFF) | ((m << amt) & 0xFFFF0000);
+          return;
+        }
+        const b = this.shiftC(r[hw2 & 15], type, amt);
+        return this.thumbDP32(op, S, nR, d, b);
+      }
+      this.stop(`coprocessor ${hw1.toString(16)} ${hw2.toString(16)} at ${pc.toString(16)}`);
+    }
+    if (op1 === 2) {
+      if (!(hw2 & 0x8000)) {
+        if (!(hw1 & 0x200)) {                          // data processing, modified immediate
+          const imm12 = ((hw1 & 0x400) << 1) | ((hw2 >>> 4) & 0x700) | (hw2 & 0xFF);
+          const b = this.thumbExpandImm(imm12);
+          return this.thumbDP32((hw1 >>> 5) & 15, hw1 & 0x10, hw1 & 15, (hw2 >>> 8) & 15, b);
+        }
+        // plain binary immediate
+        const op = (hw1 >>> 4) & 0x1F, nR = hw1 & 15, d = (hw2 >>> 8) & 15;
+        const imm12 = ((hw1 & 0x400) << 1) | ((hw2 >>> 4) & 0x700) | (hw2 & 0xFF);
+        switch (op) {
+          case 0x00: r[d] = nR === 15 ? ((pc + 4) & ~3) + imm12 : (r[nR] + imm12) | 0; return;   // ADDW / ADR
+          case 0x0A: r[d] = nR === 15 ? ((pc + 4) & ~3) - imm12 : (r[nR] - imm12) | 0; return;   // SUBW / ADR
+          case 0x04: r[d] = imm12 | (nR << 12); return;                                          // MOVW
+          case 0x0C: r[d] = (r[d] & 0xFFFF) | ((imm12 | (nR << 12)) << 16); return;              // MOVT
+          case 0x14: case 0x1C: {                                                                // SBFX / UBFX
+            const lsb = ((hw2 >>> 10) & 0x1C) | ((hw2 >>> 6) & 3), w = (hw2 & 31) + 1;
+            const sh = r[nR] << (32 - lsb - w);
+            r[d] = op === 0x1C ? sh >>> (32 - w) : sh >> (32 - w);
+            return;
+          }
+          case 0x16: {                                                                           // BFI / BFC
+            const lsb = ((hw2 >>> 10) & 0x1C) | ((hw2 >>> 6) & 3), msb = hw2 & 31;
+            if (msb >= lsb) {
+              const w = msb - lsb + 1, mask = (w === 32 ? -1 : ((1 << w) - 1)) << lsb;
+              const src = nR === 15 ? 0 : r[nR] << lsb;
+              r[d] = (r[d] & ~mask) | (src & mask);
+            }
+            return;
+          }
+          case 0x10: case 0x18: {                                                                // SSAT / USAT
+            const sh = hw1 & 0x20, amt = ((hw2 >>> 10) & 0x1C) | ((hw2 >>> 6) & 3), sat = hw2 & 31;
+            const v = sh ? r[nR] >> (amt || 31) : r[nR] << amt;
+            if (op === 0x18) { const max = sat === 31 ? 0x7FFFFFFF : (1 << sat) - 1; r[d] = v < 0 ? (this.q = 1, 0) : v > max ? (this.q = 1, max) : v; }
+            else { const s = sat + 1, max = s === 32 ? 0x7FFFFFFF : (1 << (s - 1)) - 1, min = -max - 1; r[d] = v > max ? (this.q = 1, max) : v < min ? (this.q = 1, min) : v; }
+            return;
+          }
+        }
+        this.stop(`unhandled T32 immediate ${hw1.toString(16)} ${hw2.toString(16)} at ${pc.toString(16)}`);
+      }
+      // branches and miscellaneous control
+      const o1 = (hw2 >>> 12) & 7, S = (hw1 >>> 10) & 1, J1 = (hw2 >>> 13) & 1, J2 = (hw2 >>> 11) & 1;
+      if ((o1 & 5) === 0) {
+        if ((hw1 & 0x380) !== 0x380) {                 // B<cond>.W
+          const off = (S << 20 | J2 << 19 | J1 << 18 | (hw1 & 63) << 12 | (hw2 & 0x7FF) << 1) << 11 >> 11;
+          if (this.cond((hw1 >>> 6) & 15)) this.pc = (pc + 4 + off) >>> 0;
+          return;
+        }
+        const op = (hw1 >>> 4) & 0x7F;
+        if (op === 0x38 || op === 0x39) {             // MSR
+          const mask = (hw2 >>> 8) & 15, v = r[hw1 & 15];
+          if (hw1 & 0x10) this.setSPSR(v, mask); else this.setCPSR(v, mask);
+          return;
+        }
+        if (op === 0x3A) {                             // hints / CPS
+          if (hw2 & 0x700) {
+            const imod = (hw2 >>> 9) & 3;
+            if (imod & 2 && this.mode !== 0x10) {
+              const bits = (hw2 & 0x40) ? 0x80 : 0;
+              if (imod === 3) this.ctl |= bits; else this.ctl &= ~bits;
+            }
+            if (hw2 & 0x100) this.setMode(hw2 & 0x1F);
+          }
+          return;
+        }
+        if (op === 0x3B) return;                       // CLREX / DSB / DMB / ISB
+        if (op === 0x3C) { this.bxWrite(r[hw1 & 15]); return; }          // BXJ
+        if (op === 0x3D) { this.exceptionReturn((r[14] - (hw2 & 0xFF)) | 0); return; }  // SUBS PC, LR, #imm
+        if (op === 0x3E || op === 0x3F) { r[(hw2 >>> 8) & 15] = (hw1 & 0x10) ? this.getSPSR() : this.getCPSR(); return; }  // MRS
+        this.stop(`unhandled T32 control ${hw1.toString(16)} ${hw2.toString(16)} at ${pc.toString(16)}`);
+      }
+      const I1 = 1 - (J1 ^ S), I2 = 1 - (J2 ^ S);
+      const off = (S << 24 | I1 << 23 | I2 << 22 | (hw1 & 0x3FF) << 12 | (hw2 & 0x7FF) << 1) << 7 >> 7;
+      if ((o1 & 5) === 1) { this.pc = (pc + 4 + off) >>> 0; return; }                          // B.W
+      r[14] = (pc + 4) | 1;
+      if ((o1 & 5) === 5) { this.pc = (pc + 4 + off) >>> 0; return; }                          // BL
+      this.T = 0; this.pc = (((pc + 4) & ~3) + off) >>> 0; return;                              // BLX imm
+    }
+    // op1 === 3
+    const op2 = (hw1 >>> 4) & 0x7F;
+    if ((op2 & 0x71) === 0x00 || ((op2 & 0x60) === 0 && (op2 & 1) && (op2 & 7) !== 7)) return this.thumbLdSt32(hw1, hw2, pc);
+    if ((op2 & 0x70) === 0x20) return this.thumbDPreg32(hw1, hw2, pc);
+    if ((op2 & 0x78) === 0x30) {                       // multiply / MLA / MLS / SMULxy
+      const o = (hw1 >>> 4) & 7, op2b = (hw2 >>> 4) & 3, d = (hw2 >>> 8) & 15, ra = hw2 >>> 12;
+      const n = r[hw1 & 15], m = r[hw2 & 15];
+      if (o === 0) {
+        if (op2b === 0) { r[d] = ra === 15 ? Math.imul(n, m) : (Math.imul(n, m) + r[ra]) | 0; return; }
+        if (op2b === 1) { r[d] = (r[ra] - Math.imul(n, m)) | 0; return; }
+      }
+      if (o === 1) {
+        const nh = (hw2 & 0x20) ? n >> 16 : (n << 16) >> 16, mh = (hw2 & 0x10) ? m >> 16 : (m << 16) >> 16;
+        const p = Math.imul(nh, mh);
+        if (ra === 15) { r[d] = p; return; }
+        const s = (p + r[ra]) | 0; if (((p ^ s) & (r[ra] ^ s)) < 0) this.q = 1; r[d] = s; return;
+      }
+      this.stop(`unhandled T32 multiply ${hw1.toString(16)} ${hw2.toString(16)} at ${pc.toString(16)}`);
+    }
+    if ((op2 & 0x78) === 0x38) {                       // long multiply / divide
+      const o = (hw1 >>> 4) & 7, lo = hw2 >>> 12, hi = (hw2 >>> 8) & 15, n = r[hw1 & 15], m = r[hw2 & 15];
+      if (o === 1) { r[hi] = m === 0 ? 0 : (n / m) | 0; return; }                               // SDIV
+      if (o === 3) { r[hi] = m === 0 ? 0 : ((n >>> 0) / (m >>> 0)) | 0; return; }               // UDIV
+      if (o === 0 || o === 2 || o === 4 || o === 6) {
+        this.mul64(n, m, o === 0 || o === 4);
+        if (o >= 4) this.add64(r[lo], r[hi]);
+        r[lo] = this.lo; r[hi] = this.hi; return;
+      }
+      this.stop(`unhandled T32 long multiply ${hw1.toString(16)} ${hw2.toString(16)} at ${pc.toString(16)}`);
+    }
+    this.stop(`coprocessor ${hw1.toString(16)} ${hw2.toString(16)} at ${pc.toString(16)}`);
+  }
+
+  thumbLdSt32(hw1, hw2, pc) {
+    const r = this.r, nR = hw1 & 15, t = hw2 >>> 12;
+    const size = (hw1 >>> 5) & 3, signed = hw1 & 0x100, L = hw1 & 0x10;
+    let addr, wb = false, nb = 0;
+    if (nR === 15 && L) {
+      const base = (pc + 4) & ~3, imm = hw2 & 0xFFF;
+      addr = (hw1 & 0x80) ? base + imm : base - imm;
+    } else if (hw1 & 0x80) {
+      addr = (r[nR] + (hw2 & 0xFFF)) | 0;
+    } else if (hw2 & 0x800) {
+      const P = hw2 & 0x400, U = hw2 & 0x200, W = hw2 & 0x100, imm = hw2 & 0xFF;
+      nb = (U ? r[nR] + imm : r[nR] - imm) | 0;
+      addr = P ? nb : r[nR];
+      wb = !!W;
+    } else {
+      addr = (r[nR] + (r[hw2 & 15] << ((hw2 >>> 4) & 3))) | 0;
+    }
+    if (L) {
+      if (t === 15 && size < 2) return;               // PLD / PLI
+      let v;
+      if (size === 0) v = signed ? (this.read8(addr) << 24) >> 24 : this.read8(addr);
+      else if (size === 1) v = signed ? (this.read16(addr) << 16) >> 16 : this.read16(addr);
+      else v = this.read32(addr);
+      if (wb) r[nR] = nb;
+      if (t === 15) this.bxWrite(v); else r[t] = v;
+    } else {
+      if (size === 0) this.write8(addr, r[t]);
+      else if (size === 1) this.write16(addr, r[t]);
+      else this.write32(addr, r[t]);
+      if (wb) r[nR] = nb;
+    }
+  }
+
+  thumbDPreg32(hw1, hw2, pc) {
+    const r = this.r, o1 = (hw1 >>> 4) & 15, o2 = (hw2 >>> 4) & 15;
+    const nR = hw1 & 15, d = (hw2 >>> 8) & 15, m = hw2 & 15;
+    if (o1 < 8 && o2 === 0) {                          // LSL/LSR/ASR/ROR by register
+      const v = this.shiftRegC(r[nR], (hw1 >>> 5) & 3, r[m] & 0xFF);
+      r[d] = v; if (hw1 & 0x10) { this.nz(v); this.c = this.shc; }
+      return;
+    }
+    if (o1 < 6 && (o2 & 8)) {                          // extend (+add)
+      const rot = ((hw2 >>> 4) & 3) * 8, v = rot ? (r[m] >>> rot) | (r[m] << (32 - rot)) : r[m];
+      const add = nR === 15 ? 0 : r[nR];
+      switch (o1) {
+        case 0: r[d] = (add + ((v << 16) >> 16)) | 0; return;
+        case 1: r[d] = (add + (v & 0xFFFF)) | 0; return;
+        case 4: r[d] = (add + ((v << 24) >> 24)) | 0; return;
+        case 5: r[d] = (add + (v & 0xFF)) | 0; return;
+      }
+    }
+    if ((o1 & 8) && o2 < 8) {                          // parallel add/sub
+      const kind = o2 < 4 ? [1, 2, 3][o2] : [5, 6, 7][o2 - 4];
+      const opMap = [4, 0, 1, -1, 7, 3, 2, -1];       // T32 op1[2:0]: ADD8 ADD16 ASX - SUB8 SUB16 SAX
+      return this.parallel(kind, opMap[o1 & 7], r[nR], r[m], d, pc, hw1 << 16 | hw2);
+    }
+    if ((o1 & 0xC) === 8 && (o2 & 0xC) === 8) {        // misc
+      const v = r[m];
+      switch ((o1 & 3) << 2 | (o2 & 3)) {
+        case 4: r[d] = (v >>> 24) | ((v >>> 8) & 0xFF00) | ((v << 8) & 0xFF0000) | (v << 24); return;   // REV
+        case 5: r[d] = ((v >>> 8) & 0x00FF00FF) | ((v << 8) & 0xFF00FF00); return;                      // REV16
+        case 6: { let x = v >>> 0, o = 0; for (let i = 0; i < 32; i++) { o = (o << 1) | (x & 1); x >>>= 1; } r[d] = o; return; } // RBIT
+        case 7: r[d] = (((v & 0xFF) << 24) >> 16) | ((v >>> 8) & 0xFF); return;                         // REVSH
+        case 12: r[d] = Math.clz32(v); return;                                                          // CLZ
+      }
+    }
+    this.stop(`unhandled T32 register op ${hw1.toString(16)} ${hw2.toString(16)} at ${pc.toString(16)}`);
+  }
+}
+
+// ---- display.js ----
+// FT-710 DISPLAY machine: RZ/A1H peripherals around the ARM core, ported 1:1 from dev/emu/display_emu.py
+// (same run loop, timing and peripheral answers), plus the MAIN stand-in and the VDC5 compositor.
+
+const MiB = 1 << 20;
+const RAM_BASE = 0x20000000, RAM_SIZE = 0xA00000, RAM_MIRROR = 0x60000000, MIRROR_SPLIT = 0x500000;
+const IMG_BASE = 0x20100000;
+const GICD = 0xE8201000, GICC = 0xE8202000;
+const OSTM = [0xFCFEC000, 0xFCFEC400], OSTM_IRQ = [134, 135];
+const VDC5_FRAME_IRQS = [75, 78], VSYNC_EVERY = 16, DMA_INSNS_PER_BYTE = 100;
+// Instructions per 1 ms kernel tick (~400 MHz, the RZ/A1H clock). With 200k (Python default) the GUI task
+// (woken every 33 ticks, ~5M instructions per frame) plus the per-tick tasks use 100% of the emulated CPU:
+// wake-ups pile up and the low-priority tasks (kernel clock, serial reader) starve after the first E1 frame.
+const TICK_INSNS = 400000;
+const VDC5 = [0xFCFF7400, 0xFCFF9400];
+const GR_OFFS = [["GR0", 0x200], ["GR1", 0x900], ["GR2", 0x300], ["GR3", 0x380]];
+
+const MODES = ["LSB", "USB", "CW-L", "CW-U", "AM", "AM-N", "FM", "FM-N",
+  "DATA-L", "DATA-U", "DATA-FM", "D-FM-N", "RTTY-L", "RTTY-U", "PSK"];
+
+function bcdFreq(hz) {
+  const s = String(Math.round(hz)).padStart(10, "0");
+  const o = new Uint8Array(5);
+  for (let i = 0; i < 5; i++) o[i] = (s.charCodeAt(2 * i) - 48) << 4 | (s.charCodeAt(2 * i + 1) - 48);
+  return o;
+}
+
+// The 151-byte radio-state block MAIN puts at the start of most frames (see dev/emu/README.md).
+function commonBlock(freqA = 14074000, freqB = 7074000, modeA = 1, modeB = 0) {
+  const p = new Uint8Array(151);
+  const be16 = (o, v) => { p[o] = v >> 8; p[o + 1] = v & 0xFF; };
+  be16(0x12, 3000); be16(0x18, 20); be16(0x1A, 10); be16(0x1C, 2400);
+  p[0x21] = 60; p[0x2A] = 0xFF; p[0x2B] = 0x2D;
+  p[0x2C] = modeA; p[0x2D] = 1; p[0x2F] = 0xD4; p.set(bcdFreq(freqA), 0x30);
+  p[0x45] = modeB; p[0x46] = 1; p[0x48] = 0xD7; p.set(bcdFreq(freqB), 0x49);
+  return p;
+}
+
+class RIIC {
+  constructor(emu, ch) {
+    this.emu = emu; this.ch = ch; this.cr2 = 0; this.sr2 = 0;
+    this.state = null; this.addr = 0; this.ptr = 0; this.first = true;
+    this.slaves = new Map(); this.log = [];
+  }
+  slave(a) { let m = this.slaves.get(a); if (!m) { m = new Uint8Array(256); this.slaves.set(a, m); } return m; }
+  irq(k) { this.emu.raiseIrq(189 + 8 * this.ch + k); }
+  read(off) {
+    if (off === 0x04) return this.cr2;
+    if (off === 0x24) return this.sr2;
+    if (off === 0x40) { const v = this.slave(this.addr)[this.ptr & 0xFF]; this.ptr++; this.sr2 |= 0x20; this.irq(1); return v; }
+    return null;
+  }
+  write(off, val) {
+    if (off === 0x04) {
+      if (val & 0x06) { this.cr2 |= 0xE0; this.sr2 = (this.sr2 | 0x04 | 0x80) & ~0x08; this.state = "addr"; this.irq(2); }
+      if (val & 0x08) { this.cr2 &= ~0xE0; this.sr2 |= 0x08; this.state = null; this.irq(3); }
+      return true;
+    }
+    if (off === 0x24) { this.sr2 &= val | ~0xFF; return true; }
+    if (off === 0x3C) {
+      if (this.state === "addr") {
+        this.addr = val >> 1;
+        if (val & 1) { this.state = "rx"; this.cr2 &= ~0x20; this.sr2 |= 0x20 | 0x40; this.irq(1); }
+        else { this.state = "tx"; this.first = true; this.sr2 |= 0x80 | 0x40; this.irq(2); this.irq(0); }
+      } else {
+        if (this.first) { this.ptr = val; this.first = false; }
+        else { this.slave(this.addr)[this.ptr & 0xFF] = val; this.ptr++; }
+        this.sr2 |= 0x80 | 0x40; this.irq(2); this.irq(0);
+      }
+      return true;
+    }
+    return null;
+  }
+}
+
+class SCIF {
+  constructor(emu, ch) { this.emu = emu; this.ch = ch; this.scr = 0; this.rx = []; this.rxHead = 0; this.tx = []; }
+  rxLen() { return this.rx.length - this.rxHead; }
+  push(bytes) { for (const b of bytes) this.rx.push(b); }
+  read(off) {
+    if (off === 0x08) return this.scr;
+    if (off === 0x10) return 0x60 | (this.rxLen() ? 3 : 0);
+    if (off === 0x14) {
+      if (!this.rxLen()) return 0;
+      const v = this.rx[this.rxHead++];
+      if (this.rxHead > 4096 && this.rxHead * 2 > this.rx.length) { this.rx = this.rx.slice(this.rxHead); this.rxHead = 0; }
+      return v;
+    }
+    if (off === 0x1C) return Math.min(this.rxLen(), 16);
+    if (off === 0x24) return 0;
+    return null;
+  }
+  write(off, val) {
+    if (off === 0x08) { this.scr = val; return false; }
+    if (off === 0x0C) { this.tx.push(val & 0xFF); return true; }
+    if (off === 0x10) return true;
+    return null;
+  }
+  levels() {
+    const irq = 221 + 4 * this.ch;
+    if (this.scr & 0x80) this.emu.raiseIrq(irq + 3);
+    if (this.scr & 0x40 && this.rxLen()) this.emu.raiseIrq(irq + 2);
+  }
+}
+
+class DMAC {
+  constructor(emu) { this.emu = emu; this.st = new Int32Array(16); this.pending = new Map(); }
+  static chan(a) {
+    if (a >= 0xE8200000 && a < 0xE8200200) return [(a - 0xE8200000) >> 6, (a - 0xE8200000) & 0x3F];
+    if (a >= 0xE8200400 && a < 0xE8200600) return [8 + ((a - 0xE8200400) >> 6), (a - 0xE8200400) & 0x3F];
+    return [null, null];
+  }
+  base(ch) { return ch < 8 ? 0xE8200000 + 0x40 * ch : 0xE8200400 + 0x40 * (ch - 8); }
+  read(a) {
+    const [ch, off] = DMAC.chan(a);
+    if (ch !== null && off === 0x24) return this.st[ch];
+    if (ch !== null && off === 0x28) return 0;
+    return null;
+  }
+  write(a, val) {
+    const [ch, off] = DMAC.chan(a);
+    if (ch === null || off !== 0x28) return null;
+    if (val & 0x08) this.st[ch] = 0;
+    if (val & 0x20) this.st[ch] &= ~0x20;
+    if (val & 0x40) this.st[ch] &= ~0x40;
+    if (val & 0x02) this.st[ch] &= ~0x01;
+    if (val & 0x01) {
+      const e = this.emu, b = this.base(ch);
+      const periph = !(e.isRam(e.r(b)) && e.isRam(e.r(b + 4)));
+      const delay = periph ? e.r(b + 8) * DMA_INSNS_PER_BYTE : 0;
+      this.st[ch] |= 0x05;
+      this.pending.set(ch, e.executed + delay);
+      if (!delay) this.tick();
+    }
+    return true;
+  }
+  tick() {
+    for (const [ch, due] of [...this.pending]) {
+      if (this.emu.executed >= due) { this.pending.delete(ch); this.transfer(ch); }
+    }
+  }
+  transfer(ch) {
+    const e = this.emu, b = this.base(ch);
+    const sa = e.r(b), da = e.r(b + 4), tb = e.r(b + 8), cfg = e.r(b + 0x2C);
+    const sfix = cfg >>> 20 & 1, dfix = cfg >>> 21 & 1, unit = 1 << ((cfg >>> 12) & 0xF);
+    const srcMem = e.isRam(sa), dstMem = e.isRam(da);
+    if (tb && dstMem) {
+      let data;
+      if (srcMem && !sfix) data = e.cpu.readBytes(sa, tb);
+      else if (srcMem) { const u = e.cpu.readBytes(sa, unit); data = new Uint8Array(tb); for (let i = 0; i < tb; i++) data[i] = u[i % unit]; }
+      else if (e.dmaFeed.has(ch)) data = e.dmaFeed.get(ch)(tb);
+      else data = new Uint8Array(tb);
+      e.cpu.writeBytes(da, dfix ? data.subarray(data.length - unit) : data);
+    }
+    e.regs.set(b + 0x18, (sa + (sfix ? 0 : tb)) >>> 0);
+    e.regs.set(b + 0x1C, (da + (dfix ? 0 : tb)) >>> 0);
+    e.regs.set(b + 0x20, 0);
+    this.st[ch] = (this.st[ch] & ~0x07) | 0x60;
+    if (!(cfg >>> 24 & 1)) e.raiseIrq(41 + ch);
+  }
+}
+
+const FRAME_LENGTHS = [[0x20, 151], [0x23, 53], [0x30, 158], [0x31, 161], [0x37, 574], [0x39, 231], [0x3a, 160],
+  [0x3f, 3], [0x40, 505], [0x41, 324], [0x43, 33], [0x44, 5], [0x45, 261], [0x42, 253], [0x50, 243], [0x60, 180],
+  [0x62, 405], [0x64, 1], [0x65, 7], [0x70, 225], [0x7a, 3], [0x24, 157], [0x21, 3], [0x7b, 3], [0x7c, 3], [0x71, 6],
+  [0x7f, 9], [0x34, 161], [0xf0, 8], [0xe0, 4], [0xe2, 5], [0xe4, 3], [0xe5, 3], [0xe6, 3], [0xe7, 8], [0xe8, 8],
+  [0xe1, 5], [0xe3, 7], [0xfa, 1], [0xf1, 6], [0xc3, 33], [0xc4, 261], [0xc5, 5]];
+
+// Stand-in for the MAIN CPU on SCIF5 (see MainLink in display_emu.py).
+class MainLink {
+  constructor(emu, block) {
+    this.emu = emu; this.sc = emu.scif[5];
+    this.pos = 0; this.step = 0; this.lens = null; this.log = [];
+    this.block = block || commonBlock();
+    this.state = new Uint8Array(180); this.state.set(this.block, 0x0E);
+  }
+  static frame(cmd, payload) {
+    const f = new Uint8Array(payload.length + 2);
+    f[0] = cmd; f.set(payload, 1);
+    let s = 0; for (let i = 0; i < f.length - 1; i++) s += f[i];
+    f[f.length - 1] = s & 0xFF;
+    return f;
+  }
+  send(cmd, payload) { this.sc.push(MainLink.frame(cmd, payload)); }
+  sendState(ready) { const p = this.state.slice(); p[0xB2] = ready ? 1 : 0; this.send(0x60, p); }
+  table() {
+    if (!this.lens) {
+      // the DISPLAY's own length table (V01-08: RAM 0x20450074); other versions may move it,
+      // so fall back to the lengths found in V01-08 if it doesn't look right
+      const t = this.emu.cpu.readBytes(0x20450074, 12 * 0x2B);
+      this.lens = new Map();
+      for (let i = 0; i < 0x2B; i++) this.lens.set(t[12 * i], t[12 * i + 2] | t[12 * i + 3] << 8);
+      if (this.lens.get(0x60) !== 180 || this.lens.get(0xF0) !== 8) this.lens = new Map(FRAME_LENGTHS);
+    }
+    return this.lens;
+  }
+  poll() {
+    const tx = this.sc.tx;
+    while (this.pos < tx.length) {
+      const c = tx[this.pos];
+      if (c === 0x06 || c === 0x15) { this.pos++; continue; }
+      const n = this.table().get(c);
+      if (n === undefined) { this.log.push(`? ${c.toString(16)}`); this.pos++; continue; }
+      if (this.pos + n + 2 > tx.length) return;
+      const fr = tx.slice(this.pos, this.pos + n + 2);
+      this.pos += n + 2;
+      if (this.log.length < 400) this.log.push(`${(this.emu.executed / 1e6).toFixed(1).padStart(8)}M  ${fr.map(x => x.toString(16).padStart(2, "0")).join(" ")}`);
+      this.sc.push([0x06]);
+      if (c === 0xF0 && this.step === 0) {
+        this.sendState(false);
+        const p24 = new Uint8Array(157); p24.set(this.block);
+        this.send(0x24, p24);
+        this.step = 1;
+      } else if (this.step === 1) {
+        this.sendState(true);
+        this.step = 2;
+      }
+    }
+  }
+}
+
+class Display {
+  constructor(image) {
+    const cpu = this.cpu = new ARM(19 * MiB);
+    cpu.mapRegion(RAM_BASE, RAM_SIZE, 0);
+    cpu.mapRegion(RAM_MIRROR, MIRROR_SPLIT, 10 * MiB);                         // separate frame memory
+    cpu.mapRegion(RAM_MIRROR + MIRROR_SPLIT, RAM_SIZE - MIRROR_SPLIT, MIRROR_SPLIT);  // uncached view of 0x20500000+
+    cpu.mapRegion(0x00000000, MiB, 15 * MiB);
+    cpu.mapRegion(0x3FE00000, 2 * MiB, 16 * MiB);
+    for (let i = 0; i < 64; i++) cpu.map[(0x18000000 >>> 20) + i] = 18 * MiB; // serial flash window, reads as 0
+    cpu.m8.set(image, IMG_BASE - RAM_BASE);
+    cpu.mmioRead = (a, size) => this.mmioRead(a >>> 0, size);
+    cpu.mmioWrite = (a, size, v) => this.mmioWrite(a >>> 0, size, v);
+    this.regs = new Map();
+    this.sameRead = new Map();
+    this.gicEnabled = new Set(); this.gicPending = new Set(); this.gicActive = [];
+    this.ostmRunning = [false, false];
+    this.riic = [0, 1, 2, 3].map(ch => new RIIC(this, ch));
+    this.scif = [0, 1, 2, 3, 4, 5, 6, 7].map(ch => new SCIF(this, ch));
+    this.dmac = new DMAC(this);
+    this.main = null;
+    this.dmaFeed = new Map();
+    this.stopReason = null;
+    this.executed = 0; this.ticks = 0; this.frames = 0; this.vsyncEvery = VSYNC_EVERY; this.tickInsns = TICK_INSNS;
+    this.irqsDelivered = 0;
+    this.started = false;
+    this.lastPc = -1; this.nextTick = 0;
+    this.onSlice = null;          // optional (emu) => void, for tracing
+  }
+
+  r(a) { return this.regs.get(a) || 0; }
+  isRam(a) { a >>>= 0; return (a >= RAM_BASE && a < RAM_BASE + RAM_SIZE) || (a >= RAM_MIRROR && a < RAM_MIRROR + RAM_SIZE); }
+
+  mmioRead(a, size) {
+    const mask = size === 4 ? 0xFFFFFFFF : (1 << (8 * size)) - 1;
+    if (a === GICC + 0x0C) {
+      if (this.gicPending.size) { const irq = this.bestPending(); this.gicPending.delete(irq); this.gicActive.push(irq); return irq; }
+      return 1023;
+    }
+    if (a >= GICD + 0x100 && a < GICD + 0x180) { const n = (a - GICD - 0x100) >> 2; let v = 0; for (const i of this.gicEnabled) if (i >> 5 === n) v |= 1 << (i & 31); return v >>> 0; }
+    if (a >= GICD + 0x200 && a < GICD + 0x280) { const n = (a - GICD - 0x200) >> 2; let v = 0; for (const i of this.gicPending) if (i >> 5 === n) v |= 1 << (i & 31); return v >>> 0; }
+    if (a >= 0xE8200000 && a < 0xE8200800) { const v = this.dmac.read(a); if (v !== null) return v; }
+    if (a >= 0xE8007000 && a < 0xE800B000) { const v = this.scif[(a - 0xE8007000) >> 11].read(a & 0x7FF); if (v !== null) return (v & mask) >>> 0; }
+    if (a >= 0xFCFEE000 && a < 0xFCFEF000) { const v = this.riic[(a - 0xFCFEE000) >> 10].read(a & 0x3FF); if (v !== null) return (v & mask) >>> 0; }
+    for (let ch = 0; ch < 2; ch++) {
+      const b = OSTM[ch];
+      if (a === b + 0x04) {
+        const t = Math.floor(this.executed / 64);
+        return (this.r(b + 0x18) & 2 ? t : 0xFFFFFFFF - t) >>> 0;
+      }
+      if (a === b + 0x10) return this.ostmRunning[ch] ? 1 : 0;
+    }
+    let v = this.r(a);
+    const sr = (this.sameRead.get(a) || 0) + 1;
+    this.sameRead.set(a, sr);
+    if (sr > 2000) v = Math.floor(sr / 1000) % 2 ? 0xFFFFFFFF : 0;
+    return (v & mask) >>> 0;
+  }
+
+  mmioWrite(a, size, val) {
+    this.sameRead.set(a, 0);
+    if (a >= 0xE8200000 && a < 0xE8200800 && this.dmac.write(a, val)) return;
+    if (a >= 0xE8007000 && a < 0xE800B000 && this.scif[(a - 0xE8007000) >> 11].write(a & 0x7FF, val)) return;
+    if (a >= 0xFCFEE000 && a < 0xFCFEF000 && this.riic[(a - 0xFCFEE000) >> 10].write(a & 0x3FF, val)) return;
+    if (a >= GICD + 0x100 && a < GICD + 0x180) { const n = (a - GICD - 0x100) >> 2; for (let i = 0; i < 32; i++) if (val >>> i & 1) this.gicEnabled.add(32 * n + i); return; }
+    if (a >= GICD + 0x180 && a < GICD + 0x200) { const n = (a - GICD - 0x180) >> 2; for (let i = 0; i < 32; i++) if (val >>> i & 1) this.gicEnabled.delete(32 * n + i); return; }
+    if (a === GICC + 0x10) { const i = this.gicActive.indexOf(val & 0x3FF); if (i >= 0) this.gicActive.splice(i, 1); return; }
+    for (let ch = 0; ch < 2; ch++) {
+      const b = OSTM[ch];
+      if (a === b + 0x14 && val & 1) this.ostmRunning[ch] = true;
+      if (a === b + 0x18 && val & 1) this.ostmRunning[ch] = false;
+    }
+    this.regs.set(a, val >>> 0);
+  }
+
+  prio(irq) { return (this.r(GICD + 0x400 + (irq & ~3)) >>> (8 * (irq & 3))) & 0xFF; }
+  bestPending() {
+    let best = -1, bp = 0;
+    for (const i of this.gicPending) { const p = this.prio(i); if (best < 0 || p < bp || (p === bp && i < best)) { best = i; bp = p; } }
+    return best;
+  }
+  raiseIrq(irq) { if (this.gicEnabled.has(irq)) this.gicPending.add(irq); }
+
+  // Run until `insns` instructions have executed in total (same slicing and timing as the Python emulator).
+  run(insns, sliceN = 20000, tick = this.tickInsns) {
+    const cpu = this.cpu;
+    if (!this.started) {
+      this.started = true;
+      cpu.setCPSRAll(0x1D3); cpu.pc = IMG_BASE;
+      this.nextTick = this.executed + tick;
+    }
+    while (this.executed < insns && !this.stopReason) {
+      let anyRx = false; for (const sc of this.scif) if (sc.rxLen()) { anyRx = true; break; }
+      const n = anyRx ? 400 : sliceN;
+      cpu.run(n);
+      if (cpu.stopReason) { this.stopReason = cpu.stopReason; break; }
+      this.executed += n;
+      const pc = cpu.pc;
+      const spinning = pc === this.lastPc && n === sliceN;
+      this.lastPc = pc;
+      if (this.executed >= this.nextTick || spinning) {
+        this.nextTick = this.executed + tick;
+        for (let ch = 0; ch < 2; ch++) if (this.ostmRunning[ch]) this.raiseIrq(OSTM_IRQ[ch]);
+        this.ticks++;
+        if (this.ticks % this.vsyncEvery === 0) { for (const i of VDC5_FRAME_IRQS) this.raiseIrq(i); this.frames++; }
+      }
+      for (const sc of this.scif) sc.levels();
+      this.dmac.tick();
+      if (this.main) this.main.poll();
+      if (this.onSlice) this.onSlice(this);
+      if (this.gicPending.size && !(cpu.ctl & 0x80) && !this.gicActive.length) {
+        this.irqsDelivered++;
+        cpu.enter(0x12, 0x18, pc + 4);
+      }
+    }
+    return this.stopReason || "instruction budget reached";
+  }
+
+  // ---------------- framebuffer ----------------
+  layers(ch = 0) {
+    const out = [];
+    for (const [name, off] of GR_OFFS) {
+      const g = VDC5[ch] + off;
+      const flm2 = this.r(g + 0x0C), flm3 = this.r(g + 0x10), flm6 = this.r(g + 0x1C);
+      const ab1 = this.r(g + 0x20), ab2 = this.r(g + 0x24), ab3 = this.r(g + 0x28), ab7 = this.r(g + 0x38), ab8 = this.r(g + 0x3C);
+      if (!flm2) continue;
+      out.push({ layer: name, addr: flm2, stride: (flm3 >>> 16) & 0x7FFF, fmt: (flm6 >>> 28) & 0xF, sel: ab1 & 3,
+        vs: (ab2 >>> 16) & 0x7FF, vw: ab2 & 0x7FF, hs: (ab3 >>> 16) & 0x7FF, hw: ab3 & 0x7FF, ckey: ab7 & 1 ? ab8 : null });
+    }
+    return out;
+  }
+
+  // Blend the layers like the VDC5 does. Returns {width, height, data: RGBA Uint8ClampedArray} or null.
+  compose(ch = 0) {
+    const L = this.layers(ch).filter(l => l.hw && l.vw);
+    if (!L.length) return null;
+    const x0 = Math.min(...L.map(l => l.hs)), y0 = Math.min(...L.map(l => l.vs));
+    const W = Math.max(...L.map(l => l.hs + l.hw)) - x0, H = Math.max(...L.map(l => l.vs + l.vw)) - y0;
+    const scr = new Uint8ClampedArray(W * H * 4);
+    for (let i = 3; i < scr.length; i += 4) scr[i] = 255;
+    const m8 = this.cpu.m8;
+    for (const l of L) {
+      if (l.sel === 1) continue;
+      if (l.fmt !== 0) continue;                     // only RGB565 is used by this firmware
+      const page = this.cpu.map[l.addr >>> 20];
+      if (page < 0) continue;
+      const base = page + (l.addr & 0xFFFFF);
+      const k = l.ckey;
+      const kr = k === null ? -1 : k & 0xFF, kg = k === null ? -1 : k >>> 16 & 0xFF, kb = k === null ? -1 : k >>> 8 & 0xFF;
+      for (let y = 0; y < l.vw; y++) {
+        const dy = l.vs - y0 + y; if (dy >= H) break;
+        let o = base + y * l.stride;
+        let d = (dy * W + (l.hs - x0)) * 4;
+        for (let x = 0; x < l.hw; x++, o += 2, d += 4) {
+          if (l.sel === 0) { scr[d] = scr[d + 1] = scr[d + 2] = 0; continue; }
+          const v = m8[o] | m8[o + 1] << 8;
+          const R = ((v >> 11 & 31) * 255 / 31) | 0, G = ((v >> 5 & 63) * 255 / 63) | 0, B = ((v & 31) * 255 / 31) | 0;
+          if (R === kr && G === kg && B === kb) continue;
+          scr[d] = R; scr[d + 1] = G; scr[d + 2] = B;
+        }
+      }
+    }
+    return { width: W, height: H, data: scr };
+  }
+}
+
+// ---- worker.js ----
+// Web Worker: runs the DISPLAY emulator and posts screen frames to the page.
+// Messages in:  {type:"start", image, freqA, freqB, modeA, modeB, scope}
+//               {type:"update", freqA, freqB, modeA, modeB}   (live VFO frequency/mode change, sent as a 0x20 frame)
+//               {type:"stop"}
+// Messages out: {type:"progress", executed, seconds, mips, phase}
+//               {type:"frame", width, height, data}           (RGBA, transferred)
+//               {type:"done", reason} / {type:"error", message}
+
+const BOOT = 400e6, AFTER_UPDATE = 60e6, CHUNK = 10e6, FRAME_EVERY = 40e6, SCOPE_DMA_CH = 5;
+let emu = null, target = 0, phaseStart = 0, ranSince = 0, lastFrame = 0, gen = 0;
+
+function demoScope() {
+  const sig = [[180, 90], [330, 150], [520, 60], [700, 120]];
+  return (n) => {
+    const d = new Uint8Array(n);
+    for (let i = 0; i < n; i++) d[i] = 215 + Math.floor(Math.random() * 31);
+    for (const [c, h] of sig) for (let k = -5; k <= 5; k++) if (c + k >= 0 && c + k < n) d[c + k] = Math.min(d[c + k], h + Math.abs(k) * 22);
+    return d;
+  };
+}
+
+function frame() {
+  const s = emu.compose(0);
+  if (s) postMessage({ type: "frame", width: s.width, height: s.height, data: s.data.buffer }, [s.data.buffer]);
+  lastFrame = emu.executed;
+}
+
+function loop(g) {
+  if (g !== gen || !emu) return;
+  const start = performance.now();
+  emu.run(Math.min(target, emu.executed + CHUNK));
+  ranSince += performance.now() - start;
+  const secs = ranSince / 1000;
+  postMessage({ type: "progress", executed: emu.executed, target, seconds: secs, mips: (emu.executed - phaseStart) / 1e6 / Math.max(secs, 1e-3), phase: target - phaseStart === BOOT ? "boot" : "update" });
+  if (emu.executed - lastFrame >= FRAME_EVERY) frame();
+  if (emu.stopReason) { frame(); postMessage({ type: "done", reason: emu.stopReason }); return; }
+  if (emu.executed >= target) { frame(); postMessage({ type: "done", reason: null }); return; }
+  setTimeout(() => loop(g), 0);
+}
+
+onmessage = (e) => {
+  const m = e.data;
+  try {
+    if (m.type === "start") {
+      gen++;
+      emu = new Display(new Uint8Array(m.image));
+      emu.main = new MainLink(emu, commonBlock(m.freqA, m.freqB, m.modeA, m.modeB));
+      if (m.scope) emu.dmaFeed.set(SCOPE_DMA_CH, demoScope());
+      target = BOOT; phaseStart = 0; ranSince = 0; lastFrame = 0;
+      setTimeout(() => loop(gen), 0);
+    } else if (m.type === "update" && emu) {
+      gen++;
+      emu.main.send(0x20, commonBlock(m.freqA, m.freqB, m.modeA, m.modeB));
+      phaseStart = emu.executed; target = emu.executed + AFTER_UPDATE; ranSince = 0;
+      setTimeout(() => loop(gen), 0);
+    } else if (m.type === "stop") {
+      gen++; emu = null;
+    }
+  } catch (err) {
+    postMessage({ type: "error", message: String(err && err.message || err) });
+  }
+};
+</script>
+<script>
+// Yaesu FT-710 .SFL firmware files (JS port of sfl_decode.py).
+// Layout: 512-byte ASCII banner, 64-byte ID line "<TAG> <size> <crc32 hex>", then the payload,
+// each byte = plain + KEY[i % 43]. Checksum = CRC-32 over the scrambled payload + 4 salt bytes.
+
+const SFL_KEY = [0x1e, 0x27, 0x1b, 0x12, 0x11, 0x16, 0x19, 0x17, 0x24, 0x25, 0x29, 0x1c, 0x0d, 0x0b, 0x06,
+  0x04, 0x03, 0x01, 0x02, 0x05, 0x07, 0x0c, 0x0e, 0x0f, 0x18, 0x1d, 0x20, 0x22, 0x2a, 0x2b, 0x08, 0x09,
+  0x0a, 0x10, 0x13, 0x14, 0x15, 0x1a, 0x1f, 0x21, 0x28, 0x23, 0x26];
+const SFL_SALT = [0xa6, 0xec, 0x9e, 0x13];
+const SFL_TAGS = { MC: "MAIN (RX651)", PC: "DISPLAY (RZ/A1H)", ID: "IF DSP (i.MX RT)", SR: "SDR FPGA (Artix-7)" };
+
+let CRC_TABLE = null;
+function crc32(bytes, crc = 0) {
+  if (!CRC_TABLE) {
+    CRC_TABLE = new Int32Array(256);
+    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; CRC_TABLE[n] = c; }
+  }
+  crc = ~crc;
+  for (let i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+  return ~crc >>> 0;
+}
+
+// Returns {kind: "sfl"|"bin", tag, tagName, title, version, date, sizeOk, crcOk, image} or throws.
+function parseFirmware(buf) {
+  const raw = new Uint8Array(buf);
+  const text = (a, b) => String.fromCharCode(...raw.subarray(a, b));
+  if (raw.length > 0x240 && /^[A-Z]{2}\s+\d+\s+[0-9A-Fa-f]{8}/.test(text(0x200, 0x240))) {
+    const [tag, size, crcHex] = text(0x200, 0x240).trim().split(/\s+/);
+    const info = {};
+    for (let line of text(0, 0x200).split(/\r?\n/)) {
+      line = line.replace(/^[*\s]+|[*\s]+$/g, "");
+      const m = line.match(/^\[([^\]]+)\]\s*:\s*(.*)$/);
+      if (m) info[m[1].trim()] = m[2].trim();
+      else if (line.includes("FIRMWARE")) info.TITLE = line;
+    }
+    const payload = raw.subarray(0x240);
+    const crc = crc32(SFL_SALT, crc32(payload));
+    const image = new Uint8Array(payload.length);
+    for (let i = 0, k = 0; i < payload.length; i++, k = k === 42 ? 0 : k + 1) image[i] = payload[i] - SFL_KEY[k];
+    return { kind: "sfl", tag, tagName: SFL_TAGS[tag] || "unknown", title: info.TITLE || "", version: info["FIRM VERSION"] || "",
+      date: info.DATE || "", sizeOk: Number(size) === raw.length, crcOk: crc === parseInt(crcHex, 16), image };
+  }
+  // already decoded DISPLAY image: starts with an ARM vector table (B instructions)
+  if (raw.length > 0x100000 && raw[3] === 0xEA && raw[7] === 0xEA)
+    return { kind: "bin", tag: "PC", tagName: SFL_TAGS.PC, title: "", version: "", date: "", sizeOk: true, crcOk: true, image: raw };
+  throw new Error("Not an FT-710 .SFL file or decoded DISPLAY image.");
+}
+
+(() => {
+  const MODES = ["LSB", "USB", "CW-L", "CW-U", "AM", "AM-N", "FM", "FM-N", "DATA-L", "DATA-U", "DATA-FM", "D-FM-N", "RTTY-L", "RTTY-U", "PSK"];
+  const $ = (id) => document.getElementById(id);
+  const drop = $("drop"), file = $("file"), info = $("info"), canvas = $("screen"), ctx = canvas.getContext("2d");
+  const overlay = $("overlay"), bar = $("bar"), barFill = bar.firstElementChild, status = $("status");
+  const fa = $("fa"), fb = $("fb"), ma = $("ma"), mb = $("mb"), scope = $("scope"), apply = $("apply");
+  for (const s of [ma, mb]) MODES.forEach((m, i) => s.add(new Option(m, i)));
+  ma.value = 1; mb.value = 0;
+
+  const workerUrl = URL.createObjectURL(new Blob([$("worker-src").textContent], { type: "text/javascript" }));
+  let worker = null, image = null, booted = false, running = false, applied = null;
+
+  const settings = () => ({ freqA: Math.round(+fa.value * 1e6), freqB: Math.round(+fb.value * 1e6), modeA: +ma.value, modeB: +mb.value, scope: scope.checked });
+  const valid = (s) => [s.freqA, s.freqB].every(f => f >= 30000 && f <= 99999999) && Number.isFinite(s.freqA + s.freqB);
+
+  function start() {
+    const s = settings();
+    if (!valid(s)) { status.innerHTML = '<span class="bad">Frequencies must be between 0.03 and 99.999999 MHz.</span>'; return; }
+    if (worker) worker.terminate();
+    worker = new Worker(workerUrl);
+    worker.onmessage = onMessage;
+    worker.onerror = (e) => { status.innerHTML = `<span class="bad">Emulator error: ${e.message}</span>`; running = false; apply.disabled = false; };
+    booted = false; running = true; applied = s; apply.disabled = true;
+    overlay.textContent = "Starting the firmware…"; overlay.style.display = "flex";
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    bar.style.display = "block"; barFill.style.width = "0";
+    const copy = image.slice();
+    worker.postMessage({ type: "start", image: copy.buffer, ...s }, [copy.buffer]);
+  }
+
+  function onMessage(e) {
+    const m = e.data;
+    if (m.type === "frame") {
+      if (canvas.width !== m.width || canvas.height !== m.height) { canvas.width = m.width; canvas.height = m.height; }
+      ctx.putImageData(new ImageData(new Uint8ClampedArray(m.data), m.width, m.height), 0, 0);
+      overlay.style.display = "none";
+    } else if (m.type === "progress") {
+      const frac = m.phase === "boot" ? m.executed / m.target : 1;
+      barFill.style.width = (100 * frac).toFixed(1) + "%";
+      status.textContent = m.phase === "boot"
+        ? `Booting: ${(m.executed / 1e6).toFixed(0)}M of ${(m.target / 1e6).toFixed(0)}M instructions · ${m.seconds.toFixed(1)} s · ${m.mips.toFixed(0)} M instructions/s`
+        : `Updating the VFO display: ${m.seconds.toFixed(1)} s`;
+    } else if (m.type === "done") {
+      running = false; apply.disabled = false;
+      if (m.reason) status.innerHTML = `<span class="bad">The firmware stopped: ${m.reason}</span>`;
+      else { booted = true; status.textContent += " · ready"; bar.style.display = "none"; }
+    } else if (m.type === "error") {
+      running = false; apply.disabled = false;
+      status.innerHTML = `<span class="bad">Emulator error: ${m.message}</span>`;
+    }
+  }
+
+  apply.onclick = () => {
+    if (!image || running) return;
+    const s = settings();
+    if (!valid(s)) { status.innerHTML = '<span class="bad">Frequencies must be between 0.03 and 99.999999 MHz.</span>'; return; }
+    if (booted && applied && s.scope === applied.scope) {
+      running = true; apply.disabled = true; applied = s;
+      worker.postMessage({ type: "update", ...s });
+    } else start();
+  };
+
+  // Embedded pages (e.g. a sandboxed viewer) usually may not start downloads: offer right-click instead.
+  let framed = true; try { framed = window.self !== window.top; } catch (e) {}
+  if (framed) { $("png").style.display = "none"; $("pnghint").style.display = "inline"; }
+  $("png").onclick = () => canvas.toBlob((b) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(b); a.download = "ft710-display.png"; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+
+  async function load(f) {
+    let fw;
+    try { fw = parseFirmware(await f.arrayBuffer()); }
+    catch (err) { info.innerHTML = `<span class="bad">${f.name}: ${err.message}</span>`; return; }
+    if (fw.tag !== "PC") {
+      info.innerHTML = `<span class="bad">${f.name} is the ${fw.tagName} firmware.</span> This page needs the DISPLAY file (FT-710_DISPLAY_V….SFL).`;
+      return;
+    }
+    const parts = [`<b>${f.name}</b>`];
+    if (fw.kind === "sfl") {
+      parts.push(fw.version ? `DISPLAY firmware ${fw.version}` : "DISPLAY firmware", fw.date && `dated ${fw.date}`,
+        fw.crcOk && fw.sizeOk ? '<span class="ok">checksum OK</span>' : '<span class="warn">checksum does not match: the file may be damaged or modified</span>');
+    } else parts.push(`decoded DISPLAY image, ${(fw.image.length / 1024).toFixed(0)} KB`);
+    info.innerHTML = parts.filter(Boolean).join(" · ");
+    image = fw.image;
+    drop.classList.add("small");
+    drop.querySelector("strong").textContent = "Drop another file, or click to choose";
+    $("screenwrap").style.display = "block"; $("controls").style.display = "block";
+    start();
+  }
+  window.ft710Load = (buf, name = "firmware") => load({ name, arrayBuffer: async () => buf });  // for testing
+
+  drop.onclick = () => file.click();
+  drop.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); file.click(); } };
+  file.onchange = () => { if (file.files[0]) load(file.files[0]); file.value = ""; };
+  for (const t of [document.body, drop]) {
+    t.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("hover"); });
+    t.addEventListener("dragleave", (e) => { if (e.target === drop || e.target === document.body) drop.classList.remove("hover"); });
+    t.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("hover"); const f = e.dataTransfer.files[0]; if (f) load(f); });
+  }
+})();
+</script>
+</body>
+</html>
