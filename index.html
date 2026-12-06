@@ -25,7 +25,18 @@
   #screen.touch { cursor: pointer; }
   #catlog { color: var(--dim); font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
   input[type=text] { background: #0f1216; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; width: 220px; }
-  #screenwrap { position: relative; margin-top: 16px; background: #000; border-radius: 8px; border: 1px solid var(--line); overflow: hidden; aspect-ratio: 800 / 480; display: none; }
+  /* the drawn front panel (face.js) is wider than the text column; the screen sits in its window (SCREEN in face.js) */
+  #radio { --rw: min(1400px, calc(100vw - 24px)); position: relative; width: var(--rw); margin: 16px 0 0 calc((100% - var(--rw)) / 2); aspect-ratio: 1800 / 560; display: none; user-select: none; -webkit-user-select: none; }
+  #face { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #face .lbl { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; pointer-events: none; }
+  #face .hot { cursor: pointer; outline: none; }
+  #face .hot:hover .cap, #face .hot:focus-visible .cap { filter: brightness(1.45); }
+  #face .hot.flash .cap { filter: brightness(2.2) drop-shadow(0 0 6px #4da3ff); }
+  #face .knob { touch-action: none; }
+  #face .dead .lbl { fill: #6b7179; }
+  #radio.busy #face .hot { pointer-events: none; }
+  #radio.busy #face .hot.power { pointer-events: auto; }
+  #screenwrap { position: absolute; left: 26.1111%; top: 18.5714%; width: 37.7778%; height: 72.8571%; background: #000; overflow: hidden; }
   canvas { display: block; width: 100%; height: 100%; }
   #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--dim); font-size: 15px; pointer-events: none; }
   #bar { height: 4px; background: var(--line); margin-top: 10px; border-radius: 2px; overflow: hidden; display: none; }
@@ -76,7 +87,10 @@
   </div>
   <div id="info"></div>
 
-  <div id="screenwrap"><canvas id="screen" width="800" height="480"></canvas><div id="overlay"></div></div>
+  <div id="radio" class="busy">
+    <svg id="face" xmlns="http://www.w3.org/2000/svg" aria-label="FT-710 front panel"></svg>
+    <div id="screenwrap"><canvas id="screen" width="800" height="480"></canvas><div id="overlay"></div></div>
+  </div>
   <div id="bar"><div></div></div>
   <div id="status"></div>
 
@@ -104,14 +118,19 @@
 
   <div id="panel" class="busy">
     <section>
-      <h2>Front-panel keys</h2>
-      <div class="keys" id="keys-front"></div>
-      <h2 style="margin-top:10px">Microphone</h2>
+      <p class="note" style="margin:0 0 10px">Every key and knob on the radio above works: click a key, click a knob to push it, scroll over a
+        knob or drag around it to turn it, scroll or drag up and down on RF GAIN and AF GAIN. ⏻ switches the radio off and on (a cold start).</p>
+      <h2>Microphone</h2>
       <div class="keys" id="keys-mic"></div>
       <p class="note standin-only">Blue keys get an answer from the MAIN stand-in. The others are still sent by the DISPLAY
         firmware (see the log), but only the real MAIN firmware knows what to do with them: drop it on the page too.</p>
       <p class="note main-only">The MAIN firmware handles every key. Click on the screen to touch it: in the FUNC menu and its
         settings pages, touch a setting and turn the FUNC knob to change it; BACK goes up a level.</p>
+    </section>
+    <details style="margin-top:14px"><summary>Keys and knobs as buttons</summary>
+    <section style="margin-top:10px">
+      <h2>Front-panel keys</h2>
+      <div class="keys" id="keys-front"></div>
     </section>
     <section>
       <h2>Knobs</h2>
@@ -128,6 +147,7 @@
         <span class="standin-only">The stand-in tunes VFO-A in 20 Hz steps (200 Hz after FINE/FAST) for the main dial and in
         5 kHz steps for the MULTI knob, as MAIN does. The FUNC knob and the pots are only reported.</span></p>
     </section>
+    </details>
     <section>
       <h2>What the DISPLAY sends</h2>
       <pre id="log"></pre>
@@ -3419,6 +3439,199 @@ function srecToMain(image) {
   return out;
 }
 
+// A drawn FT-710 front panel (SVG, original artwork in the radio's layout) with every key, knob and pot live.
+// The page puts the emulated screen over SCREEN. Coordinates are in the 1800 x 560 viewBox.
+//   buildFace(svg, on) with on = { key(name), turn(enc, n), pot(ch, value), power() }
+//   returns { setPot(ch, value), setPower(on, enabled), mark(isLive) }
+
+const FACE_W = 1800, FACE_H = 560;
+const SCREEN = { x: 470, y: 104, w: 680, h: 408 };          // 5:3, like the 800 x 480 panel
+
+// [key name, x, y, w, h, label] - names as in KEY_NAMES (display.js)
+const FACE_KEYS = [
+  ["TUNE", 330, 170, 100, 42, "TUNE"], ["MOX/VOX", 330, 242, 100, 42, "VOX MOX"],
+  ["MODE", 1236, 24, 92, 28, "MODE"], ["ZIN/SPOT", 1340, 24, 92, 28, "ZIN/SPOT"], ["SPLIT", 1444, 24, 92, 28, "SPLIT"],
+  ["CLAR", 1548, 24, 92, 28, "CLAR"], ["NB", 1652, 24, 92, 28, "NB"],
+  ["M>V", 1200, 76, 104, 40, "M▸V"], ["V/M W", 1312, 76, 104, 40, "V/M"], ["A/B", 1424, 76, 104, 40, "A/B"],
+  ["BAND", 1536, 76, 104, 40, "BAND"], ["QMB", 1648, 76, 104, 40, "QMB"],
+  ["DNR", 1370, 136, 100, 34, "DNR"], ["NAR", 1570, 136, 100, 34, "NAR"],
+  ["DSP", 1227, 312, 56, 24, "DSP"], ["FINE/FAST", 1622, 486, 104, 30, "FINE/FAST"],
+];
+// encoders: [enc, cx, cy, r, label, label y, push key, degrees per count]
+const FACE_ENC = [[2, 1255, 222, 54, "FUNC", 146, "FUNC", 15], [3, 1255, 420, 54, "STEP/MCH", 292, "STEP/MCH", 15],
+  [1, 1520, 350, 140, null, 0, null, 3.6]];
+// pots: [ADC channel, cx, cy, r, label]. AN1 is reported as E1 04, AN0 as E1 05; which is which knob isn't confirmed.
+const FACE_POTS = [[1, 1740, 222, 46, "RF GAIN/SQL"], [0, 1740, 420, 46, "AF GAIN"]];
+
+function buildFace(svg, on) {
+  const NS = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs, parent = svg, text) => {
+    const e = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (text != null) e.textContent = text;
+    parent.appendChild(e); return e;
+  };
+  const label = (x, y, t, size = 17, parent = svg, fill = "#d6d9de", weight = 600) =>
+    el("text", { x, y, "text-anchor": "middle", "dominant-baseline": "central", "font-size": size, "font-weight": weight, fill, class: "lbl" }, parent, t);
+  const tip = (g, t) => el("title", {}, g, t);
+  svg.setAttribute("viewBox", `0 0 ${FACE_W} ${FACE_H}`);
+
+  const defs = el("defs", {});
+  const grad = (id, stops, attrs = {}, tag = "linearGradient") => {
+    const g = el(tag, { id, ...attrs }, defs);
+    for (const [o, c] of stops) el("stop", { offset: o, "stop-color": c }, g);
+  };
+  grad("fBody", [[0, "#2b2e33"], [0.08, "#1b1d21"], [1, "#0d0e10"]], { x1: 0, y1: 0, x2: 0, y2: 1 });
+  grad("fPanel", [[0, "#1d2024"], [1, "#121417"]], { x1: 0, y1: 0, x2: 0, y2: 1 });
+  grad("fKey", [[0, "#41464d"], [0.5, "#2a2e33"], [1, "#1b1e22"]], { x1: 0, y1: 0, x2: 0, y2: 1 });
+  grad("fKnob", [[0, "#5a5f66"], [0.55, "#26292d"], [1, "#0f1012"]], { cx: 0.35, cy: 0.3, r: 0.8 }, "radialGradient");
+  grad("fCap", [[0, "#3d4147"], [1, "#16181b"]], { cx: 0.4, cy: 0.3, r: 0.9 }, "radialGradient");
+  const pat = el("pattern", { id: "fGrille", width: 22, height: 19, patternUnits: "userSpaceOnUse" }, defs);
+  el("rect", { width: 22, height: 19, fill: "#191b1e" }, pat);
+  for (const [x, y] of [[5.5, 4.75], [16.5, 14.25]]) el("circle", { cx: x, cy: y, r: 4.6, fill: "#050506" }, pat);
+  const glow = el("filter", { id: "fGlow", x: "-50%", y: "-50%", width: "200%", height: "200%" }, defs);
+  el("feGaussianBlur", { stdDeviation: 4 }, glow);
+
+  // body, top strip, feet
+  el("rect", { x: 500, y: 536, width: 150, height: 20, rx: 4, fill: "#0b0c0d" });
+  el("rect", { x: 1550, y: 536, width: 150, height: 20, rx: 4, fill: "#0b0c0d" });
+  el("rect", { x: 4, y: 14, width: 1792, height: 528, rx: 26, fill: "url(#fBody)", stroke: "#000", "stroke-width": 2 });
+  el("rect", { x: 1180, y: 18, width: 600, height: 40, rx: 10, fill: "#202327" });
+  // speaker, left column, bezel, right panel
+  el("rect", { x: 22, y: 66, width: 280, height: 456, rx: 16, fill: "#0e0f11" });
+  el("rect", { x: 34, y: 80, width: 256, height: 428, rx: 10, fill: "url(#fGrille)" });
+  el("rect", { x: 312, y: 66, width: 136, height: 456, rx: 12, fill: "url(#fPanel)" });
+  el("rect", { x: 456, y: 46, width: 710, height: 488, rx: 14, fill: "#08090a", stroke: "#33373d", "stroke-width": 2 });
+  el("text", { x: 1150, y: 76, "text-anchor": "end", "dominant-baseline": "central", "font-size": 26, "font-style": "italic", "font-weight": 800, fill: "#c7cbd1", class: "lbl" }, svg, "FT-710");
+  el("text", { x: 1052, y: 77, "text-anchor": "end", "dominant-baseline": "central", "font-size": 14, "font-style": "italic", "font-weight": 700, fill: "#8d939b", class: "lbl" }, svg, "HF/50MHz TRANSCEIVER");
+  el("rect", { x: SCREEN.x - 2, y: SCREEN.y - 2, width: SCREEN.w + 4, height: SCREEN.h + 4, fill: "#000", stroke: "#1f2226", "stroke-width": 2 });
+  el("rect", { x: 1176, y: 62, width: 616, height: 460, rx: 14, fill: "url(#fPanel)", opacity: 0.6 });
+  // printed labels and sockets
+  label(380, 318, "🎧 PHONES", 15);
+  el("circle", { cx: 380, cy: 362, r: 24, fill: "#1a1c1f", stroke: "#3a3e44", "stroke-width": 3 });
+  el("circle", { cx: 380, cy: 362, r: 9, fill: "#000" });
+  label(380, 412, "MIC", 15);
+  el("rect", { x: 348, y: 430, width: 64, height: 74, rx: 8, fill: "#0b0c0d", stroke: "#2c3035", "stroke-width": 2 });
+  for (let i = 0; i < 6; i++) el("rect", { x: 362 + i * 6.5, y: 456, width: 3, height: 22, fill: "#3a3e44" });
+  label(1520, 136, "BUSY/TX", 13, svg, "#aab0b8");
+  const busy = el("circle", { cx: 1520, cy: 156, r: 5, fill: "#2a2d31" });
+
+  const keyGroups = [];
+  const flash = (g) => { g.classList.add("flash"); setTimeout(() => g.classList.remove("flash"), 160); };
+  const makeKey = (name, x, y, w, h, text, act, title) => {
+    const g = el("g", { class: "hot key", tabindex: 0, role: "button", "aria-label": title || name });
+    el("rect", { x, y, width: w, height: h, rx: Math.min(10, h / 3), fill: "url(#fKey)", stroke: "#000", "stroke-width": 1.5, class: "cap" }, g);
+    label(x + w / 2, y + h / 2 + 1, text, h < 30 ? 14 : 17, g);
+    tip(g, title || name);
+    const fire = () => { flash(g); act(); };
+    g.addEventListener("pointerdown", (e) => { if (e.button === 0) fire(); });
+    g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fire(); } });
+    return g;
+  };
+  for (const [name, x, y, w, h, text] of FACE_KEYS) keyGroups.push([name, makeKey(name, x, y, w, h, text, () => on.key(name))]);
+  const power = makeKey("POWER", 330, 92, 100, 44, "⏻ LOCK", () => on.power(), "Power: switches the radio off, or on (it boots from scratch)");
+  power.classList.add("power");
+  const powerLed = el("circle", { cx: 380, cy: 150, r: 4, fill: "#2a2d31" });
+  el("circle", { cx: 380, cy: 225, r: 3, fill: "#3a1414" });
+
+  // a turnable knob: wheel or drag around it; returns the group and a function to rotate its marker
+  const knob = (cx, cy, r, big) => {
+    const g = el("g", { class: "hot knob", tabindex: 0, role: "slider" });
+    el("circle", { cx, cy, r: r + 4, fill: "#08090a" }, g);
+    el("circle", { cx, cy, r, fill: "url(#fKnob)", class: "cap" }, g);
+    el("circle", { cx, cy, r: r - 5, fill: "none", stroke: "#4a4f56", "stroke-width": big ? 10 : 7, "stroke-dasharray": big ? "2 3" : "2 2.4" }, g);
+    el("circle", { cx, cy, r: r * (big ? 0.78 : 0.7), fill: "url(#fCap)", stroke: "#0a0b0c", "stroke-width": 2 }, g);
+    const rot = el("g", {}, g);
+    if (big) {
+      for (const k of [0.5, 0.62]) el("circle", { cx, cy, r: r * k, fill: "none", stroke: "#2b2f34", "stroke-width": 1.5 }, rot);
+      el("circle", { cx, cy: cy + r * 0.45, r: r * 0.19, fill: "url(#fKnob)", stroke: "#000", "stroke-width": 2 }, rot);
+    } else el("line", { x1: cx, y1: cy - r * 0.15, x2: cx, y2: cy - r * 0.62, stroke: "#e8eaed", "stroke-width": 3, "stroke-linecap": "round" }, rot);
+    let angle = 0;
+    const setAngle = (a) => { angle = a; rot.setAttribute("transform", `rotate(${a} ${cx} ${cy})`); };
+    return { g, setAngle, get angle() { return angle; } };
+  };
+  // pointer angle around (cx, cy) in degrees, in SVG units
+  const pt = svg.createSVGPoint();
+  const angleAt = (e, cx, cy) => {
+    pt.x = e.clientX; pt.y = e.clientY; const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+    return Math.atan2(p.y - cy, p.x - cx) * 180 / Math.PI;
+  };
+
+  for (const [enc, cx, cy, r, text, ly, push, deg] of FACE_ENC) {
+    if (text) label(cx, ly, text, 16);
+    const k = knob(cx, cy, r, enc === 1);
+    tip(k.g, (enc === 1 ? "Main dial" : enc === 2 ? "FUNC knob" : "MULTI knob (STEP/MCH)") +
+      ": scroll or drag around it to turn" + (push ? ", click to push" : ""));
+    let acc = 0, wheel = 0, drag = null;
+    const step = (n) => { if (!n) return; k.setAngle(k.angle + n * deg); on.turn(enc, n); };
+    k.g.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      wheel += -e.deltaY / (enc === 1 ? 20 : 100);            // a mouse-wheel notch (~100) = 5 counts (dial) or 1 (FUNC/MULTI)
+      const n = Math.trunc(wheel); wheel -= n; step(n);
+    }, { passive: false });
+    k.g.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      k.g.setPointerCapture(e.pointerId);
+      drag = { last: angleAt(e, cx, cy), moved: 0, t: performance.now() };
+    });
+    k.g.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      const a = angleAt(e, cx, cy); let d = a - drag.last; if (d > 180) d -= 360; if (d < -180) d += 360;
+      drag.last = a; drag.moved += Math.abs(d); acc += d / deg;
+      const n = Math.trunc(acc); acc -= n; step(n);
+    });
+    const end = () => {
+      if (drag && push && drag.moved < 6 && performance.now() - drag.t < 600) { flash(k.g); on.key(push); }
+      drag = null; acc = 0;
+    };
+    k.g.addEventListener("pointerup", end); k.g.addEventListener("pointercancel", () => { drag = null; });
+    k.g.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowUp" || e.key === "ArrowRight") { e.preventDefault(); step(enc === 1 ? 5 : 1); }
+      if (e.key === "ArrowDown" || e.key === "ArrowLeft") { e.preventDefault(); step(enc === 1 ? -5 : -1); }
+      if (push && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); flash(k.g); on.key(push); }
+    });
+  }
+  // the blue light either side of the main dial
+  for (const [a0, a1] of [[150, 210], [-30, 30]]) {
+    const R = 160, p = (a) => `${1520 + R * Math.cos(a * Math.PI / 180)} ${350 + R * Math.sin(a * Math.PI / 180)}`;
+    el("path", { d: `M ${p(a0)} A ${R} ${R} 0 0 1 ${p(a1)}`, stroke: "#2f7bff", "stroke-width": 10, fill: "none", filter: "url(#fGlow)", "stroke-linecap": "round" });
+    el("path", { d: `M ${p(a0)} A ${R} ${R} 0 0 1 ${p(a1)}`, stroke: "#5c9dff", "stroke-width": 4, fill: "none", "stroke-linecap": "round" });
+  }
+
+  const pots = new Map();
+  for (const [ch, cx, cy, r, text] of FACE_POTS) {
+    label(cx, cy - r - 22, text, 15);
+    const k = knob(cx, cy, r, false);
+    tip(k.g, `${text} (pot ${ch === 1 ? "1, E1 04" : "2, E1 05"}): scroll or drag up and down`);
+    let value = 0x800, drag = null, timer = null;
+    const show = () => k.setAngle((value / 4095 - 0.5) * 270);
+    const send = () => { if (timer) return; timer = setTimeout(() => { timer = null; on.pot(ch, value); }, 80); };
+    const set = (v) => { value = Math.max(0, Math.min(4095, Math.round(v))); show(); send(); };
+    k.g.addEventListener("wheel", (e) => { e.preventDefault(); set(value - e.deltaY * 4); }, { passive: false });
+    k.g.addEventListener("pointerdown", (e) => { if (e.button !== 0) return; k.g.setPointerCapture(e.pointerId); drag = e.clientY; });
+    k.g.addEventListener("pointermove", (e) => { if (drag == null) return; set(value + (drag - e.clientY) * 16); drag = e.clientY; });
+    k.g.addEventListener("pointerup", () => { drag = null; });
+    k.g.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowUp" || e.key === "ArrowRight") { e.preventDefault(); set(value + 128); }
+      if (e.key === "ArrowDown" || e.key === "ArrowLeft") { e.preventDefault(); set(value - 128); }
+    });
+    show();
+    pots.set(ch, { setValue: (v) => { value = v; show(); } });
+  }
+
+  return {
+    setPot: (ch, v) => pots.get(ch)?.setValue(v),
+    // power LED and the BUSY/TX LED
+    setPower: (isOn, enabled) => {
+      powerLed.setAttribute("fill", isOn ? "#3d8bff" : "#2a2d31");
+      busy.setAttribute("fill", isOn ? "#1f6b3a" : "#2a2d31");
+      power.classList.toggle("dead", !enabled);
+    },
+    // grey out the keys nothing answers (DISPLAY-only mode)
+    mark: (isLive) => { for (const [name, g] of keyGroups) g.classList.toggle("dead", !isLive(name)); },
+  };
+}
+
 (() => {
   const MODES = ["LSB", "USB", "CW-L", "CW-U", "AM", "AM-N", "FM", "FM-N", "DATA-L", "DATA-U", "DATA-FM", "D-FM-N", "RTTY-L", "RTTY-U", "PSK"];
   const $ = (id) => document.getElementById(id);
@@ -3436,11 +3649,33 @@ function srecToMain(image) {
     const b = document.createElement("button"); b.textContent = n.replace(/^MIC /, ""); b.title = n;
     b.onclick = () => input({ type: "key", name: n }); $(id).appendChild(b); keyButtons.push(b);
   }
-  const markKeys = () => { for (const b of keyButtons) b.className = withMain() || ANSWERED.has(b.title) ? "" : "ghost"; };
+  const markKeys = () => {
+    for (const b of keyButtons) b.className = withMain() || ANSWERED.has(b.title) ? "" : "ghost";
+    face.mark((name) => withMain() || ANSWERED.has(name));
+    face.setPower(powered, true);
+  };
+  // the drawn front panel: same messages as the buttons below
+  let powered = true;
+  const face = buildFace($("face"), {
+    key: (name) => input({ type: "key", name }),
+    turn: (enc, n) => input({ type: "turn", enc, n }),
+    pot: (ch, value) => { $(ch === 1 ? "pot1" : "pot2").value = value; input({ type: "pot", ch, value }); },
+    // a cold power cycle: off stops both processors, on boots them from reset. (PS0;/PS1; over CAT puts MAIN in
+    // standby, but after that it keeps sending frame 0x7f and the screen stays dark, even with a freshly reset DISPLAY.)
+    power: () => {
+      if (!fw.display) return;
+      if (!powered) { start(); return; }
+      if (worker) worker.terminate();
+      worker = null; booted = false; running = false; powered = false; apply.disabled = false;
+      face.setPower(false, true); $("radio").classList.remove("busy"); panel.classList.add("busy"); bar.style.display = "none";
+      ctx.fillStyle = "#000"; ctx.fillRect(0, 0, canvas.width, canvas.height); overlay.style.display = "none";
+      status.textContent = "Off. Press ⏻ to switch the radio on.";
+    },
+  });
   panel.querySelectorAll("button[data-enc]").forEach(b => b.onclick = () => input({ type: "turn", enc: +b.dataset.enc, n: +b.dataset.n }));
   // AN1 is reported as E1 04 (pot 1), AN0 as E1 05 (pot 2)
-  $("pot1").onchange = (e) => input({ type: "pot", ch: 1, value: +e.target.value });
-  $("pot2").onchange = (e) => input({ type: "pot", ch: 0, value: +e.target.value });
+  $("pot1").onchange = (e) => { face.setPot(1, +e.target.value); input({ type: "pot", ch: 1, value: +e.target.value }); };
+  $("pot2").onchange = (e) => { face.setPot(0, +e.target.value); input({ type: "pot", ch: 0, value: +e.target.value }); };
   canvas.addEventListener("wheel", (e) => { if (!booted) return; e.preventDefault(); input({ type: "turn", enc: 1, n: e.deltaY < 0 ? 5 : -5 }); }, { passive: false });
   // a click on the screen is a touch at that pixel of the 800x480 panel
   canvas.addEventListener("pointerdown", (e) => {
@@ -3466,7 +3701,7 @@ function srecToMain(image) {
     worker = new Worker(workerUrl);
     worker.onmessage = onMessage;
     worker.onerror = (e) => { status.innerHTML = `<span class="bad">Emulator error: ${e.message}</span>`; running = false; apply.disabled = false; };
-    booted = false; running = true; applied = s; apply.disabled = true;
+    booted = false; running = true; applied = s; apply.disabled = true; powered = true; $("radio").classList.add("busy"); face.setPower(true, true);
     document.body.classList.toggle("with-main", withMain()); markKeys();
     panel.classList.add("busy"); canvas.classList.remove("touch"); logLines.length = 0; logEl.textContent = ""; $("catlog").textContent = "";
     overlay.textContent = withMain() ? "Starting both firmwares…" : "Starting the firmware…"; overlay.style.display = "flex";
@@ -3477,7 +3712,7 @@ function srecToMain(image) {
     worker.postMessage(msg, tr);
   }
 
-  function ready() { booted = true; bar.style.display = "none"; panel.classList.remove("busy"); canvas.classList.add("touch"); }
+  function ready() { booted = true; bar.style.display = "none"; panel.classList.remove("busy"); $("radio").classList.remove("busy"); canvas.classList.add("touch"); }
 
   function onMessage(e) {
     const m = e.data;
@@ -3571,7 +3806,7 @@ function srecToMain(image) {
     if (!changed || !fw.display) return;
     drop.classList.add("small");
     drop.querySelector("strong").textContent = withMain() ? "Drop other files, or click to choose" : "Drop the MAIN file too, or other files";
-    $("screenwrap").style.display = "block"; $("controls").style.display = "block"; panel.style.display = "block";
+    $("radio").style.display = "block"; $("controls").style.display = "block"; panel.style.display = "block";
     start();
   }
   // for testing: ft710Load(buffer, name) or ft710Load([[buffer, name], ...])
