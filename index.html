@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FT-710 DISPLAY firmware preview</title>
+<title>FT-710 firmware preview</title>
 <style>
   :root { --bg: #0e1013; --panel: #171a1f; --line: #2a2f37; --text: #e6e8eb; --dim: #9aa3ad; --accent: #4da3ff; --ok: #3ccf7a; --warn: #ffb547; --bad: #ff6b6b; }
   * { box-sizing: border-box; }
@@ -21,6 +21,10 @@
   #info { margin: 14px 0 0; color: var(--dim); font-size: 14px; min-height: 20px; }
   #info b { color: var(--text); font-weight: 600; }
   .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  body:not(.with-main) .main-only, body.with-main .standin-only { display: none !important; }
+  #screen.touch { cursor: pointer; }
+  #catlog { color: var(--dim); font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  input[type=text] { background: #0f1216; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; width: 220px; }
   #screenwrap { position: relative; margin-top: 16px; background: #000; border-radius: 8px; border: 1px solid var(--line); overflow: hidden; aspect-ratio: 800 / 480; display: none; }
   canvas { display: block; width: 100%; height: 100%; }
   #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--dim); font-size: 15px; pointer-events: none; }
@@ -37,6 +41,20 @@
   button.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); font-weight: 500; }
   button:disabled { opacity: .5; cursor: default; }
   .spacer { flex: 1; }
+  #panel { display: none; margin-top: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  #panel h2 { font-size: 12px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .4px; margin: 0 0 8px; }
+  #panel section + section { margin-top: 14px; }
+  .keys { display: flex; flex-wrap: wrap; gap: 6px; }
+  .keys button, .knob button { padding: 6px 10px; font-size: 13px; min-width: 44px; }
+  .keys button.ghost { color: var(--dim); }
+  .knobs { display: flex; flex-wrap: wrap; gap: 12px 26px; align-items: center; }
+  .knob { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+  .knob span { color: var(--dim); min-width: 74px; }
+  label.knob { flex-direction: row; text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--text); }
+  input[type=range] { width: 150px; accent-color: var(--accent); }
+  #log { margin: 0; background: #0f1216; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dim); height: 9.5em; overflow: auto; white-space: pre; }
+  .note { color: var(--dim); font-size: 13px; margin: 6px 0 0; }
+  #panel.busy button, #panel.busy input { opacity: .5; pointer-events: none; }
   details { margin-top: 26px; color: var(--dim); font-size: 14px; }
   details summary { cursor: pointer; color: var(--text); }
   details p, details li { margin: 8px 0; }
@@ -45,14 +63,16 @@
 </head>
 <body>
 <main>
-  <h1>FT-710 DISPLAY firmware preview</h1>
-  <p class="sub">Drop a Yaesu FT-710 DISPLAY firmware file and see the screen it draws. The firmware runs in an
-    emulated ARM processor inside this page. Nothing is uploaded.</p>
+  <h1>FT-710 firmware preview</h1>
+  <p class="sub">Drop Yaesu FT-710 firmware files and see the radio's screen. The DISPLAY firmware runs in an emulated
+    ARM processor inside this page; add the MAIN firmware and it runs too, in an emulated RX processor. Nothing is uploaded.</p>
 
   <div id="drop" tabindex="0">
-    <strong>Drop FT-710_DISPLAY_V….SFL here</strong>
-    <span class="hint">or click to choose a file. A decoded DISPLAY .bin works too, including modified images.</span>
-    <input id="file" type="file" accept=".sfl,.SFL,.bin" hidden>
+    <strong>Drop FT-710_DISPLAY_V….SFL here, and FT-710_MAIN_V….SFL too</strong>
+    <span class="hint">or click to choose the files. With the DISPLAY file alone you get a quick preview with a stand-in for
+      the radio's MAIN processor. With both, the real MAIN firmware runs the radio: slower, but every key, knob and touch
+      works. Decoded .bin images work too, including modified ones.</span>
+    <input id="file" type="file" accept=".sfl,.SFL,.bin" multiple hidden>
   </div>
   <div id="info"></div>
 
@@ -61,17 +81,57 @@
   <div id="status"></div>
 
   <div id="controls">
-    <div class="row">
+    <div class="row main-only">
+      <label>CAT command <input id="cat" type="text" value="FA014074000;" spellcheck="false"></label>
+      <button id="catsend">Send</button>
+      <span id="catlog"></span>
+      <label class="check" title="The receiver boards are not emulated: these signals are invented, at fixed frequencies"><input id="scope2" class="scopecb" type="checkbox" checked> scope signals</label>
+      <span class="spacer"></span>
+      <button id="png2" class="ghost">Save PNG</button>
+    </div>
+    <div class="row standin-only">
       <label>VFO-A MHz <input id="fa" type="number" step="0.001" min="0.03" max="75" value="14.074"></label>
       <label>Mode <select id="ma"></select></label>
       <label>VFO-B MHz <input id="fb" type="number" step="0.001" min="0.03" max="75" value="7.074"></label>
       <label>Mode <select id="mb"></select></label>
-      <label class="check"><input id="scope" type="checkbox"> made-up scope signals</label>
+      <label class="check" title="The receiver boards are not emulated: these signals are invented, at fixed frequencies"><input id="scope" class="scopecb" type="checkbox" checked> scope signals</label>
       <span class="spacer"></span>
       <button id="apply">Apply</button>
       <button id="png" class="ghost">Save PNG</button>
       <span id="pnghint" style="display:none;color:var(--dim);font-size:14px">Right-click the screen to save it as an image.</span>
     </div>
+  </div>
+
+  <div id="panel" class="busy">
+    <section>
+      <h2>Front-panel keys</h2>
+      <div class="keys" id="keys-front"></div>
+      <h2 style="margin-top:10px">Microphone</h2>
+      <div class="keys" id="keys-mic"></div>
+      <p class="note standin-only">Blue keys get an answer from the MAIN stand-in. The others are still sent by the DISPLAY
+        firmware (see the log), but only the real MAIN firmware knows what to do with them: drop it on the page too.</p>
+      <p class="note main-only">The MAIN firmware handles every key. Click on the screen to touch it: in the FUNC menu and its
+        settings pages, touch a setting and turn the FUNC knob to change it; BACK goes up a level.</p>
+    </section>
+    <section>
+      <h2>Knobs</h2>
+      <div class="knobs">
+        <div class="knob"><span>Main dial</span><button data-enc="1" data-n="-50">−50</button><button data-enc="1" data-n="-5">−5</button><button data-enc="1" data-n="5">+5</button><button data-enc="1" data-n="50">+50</button></div>
+        <div class="knob"><span>FUNC knob</span><button data-enc="2" data-n="-1">−</button><button data-enc="2" data-n="1">+</button></div>
+        <div class="knob"><span>MULTI knob</span><button data-enc="3" data-n="-1">−</button><button data-enc="3" data-n="1">+</button></div>
+      </div>
+      <div class="knobs" style="margin-top:10px">
+        <label class="knob"><span>Pot 1</span><input id="pot1" type="range" min="0" max="4095" value="2048"></label>
+        <label class="knob"><span>Pot 2</span><input id="pot2" type="range" min="0" max="4095" value="2048"></label>
+      </div>
+      <p class="note">Scroll over the screen to turn the main dial.
+        <span class="standin-only">The stand-in tunes VFO-A in 20 Hz steps (200 Hz after FINE/FAST) for the main dial and in
+        5 kHz steps for the MULTI knob, as MAIN does. The FUNC knob and the pots are only reported.</span></p>
+    </section>
+    <section>
+      <h2>What the DISPLAY sends</h2>
+      <pre id="log"></pre>
+    </section>
   </div>
 
   <details>
@@ -80,13 +140,21 @@
       (it checks the file's own checksum), then runs the firmware from its reset vector in an ARM interpreter
       written in JavaScript. A small model of the chip's interrupt controller, timers, serial ports, DMA and
       display controller lets it boot. The screen is put together from the display controller's layers, the way the chip does it.</p>
-    <p>The radio's MAIN processor is not emulated. A stand-in does the start-up handshake on the serial link
-      and sends a radio state: VFO frequencies and modes. Everything else on screen shows default values.</p>
+    <p>The radio's MAIN processor (Renesas RX651) runs the radio and tells the DISPLAY what to show. Drop its firmware too
+      and it is emulated as well, connected to the DISPLAY by the same serial link as in the radio. Without it, a stand-in
+      does the start-up handshake and sends VFO frequencies and modes; everything else shows default values.</p>
     <ul>
-      <li>Booting to the main screen takes about 400 million instructions: 5–10 seconds, depending on your computer.</li>
-      <li>Frequency and mode changes are sent live over the emulated serial link, the way MAIN would. Only the scope option restarts the boot.</li>
-      <li>The six keys along the bottom all read "CENTER", and the scope only shows made-up data.</li>
-      <li>No touch, knobs or keys. Tested with DISPLAY V01-08 (stock and SQ9PD-modified).</li>
+      <li>DISPLAY only: booting takes about 400 million instructions, 5–10 seconds. The six keys along the bottom all read
+        "CENTER". The span stays at 1 kHz.</li>
+      <li>DISPLAY + MAIN: both processors run at a quarter of their real clock speed, so a browser can keep up
+        (shown as "× real time"). The radio boots in standby and is switched on with a CAT <code>PS1;</code> command, as
+        the POWER key would. The receiver boards (SDR, IF DSP) are not emulated: there is no receive signal, audio,
+        S-meter or real scope, and settings start from factory defaults each time (no EEPROM).</li>
+      <li>The scope shows made-up signals: CW, SSB, FT8/FT4, AM broadcast and a few carriers, at fixed frequencies with
+        fading. They follow the VFO-A frequency and span, so they move when you tune. Untick "scope signals" to turn them off.</li>
+      <li>Keys, knobs and the touch screen are read by the DISPLAY firmware itself and sent to MAIN as E0/E1 frames,
+        shown in the log. The stand-in only answers a few: dial and MULTI knob tune, MODE, A/B, BAND, FINE/FAST, MIC UP/DOWN/FAST.</li>
+      <li>Tested with DISPLAY V01-08 and MAIN V01-12.</li>
     </ul>
   </details>
   <footer>Independent project, not affiliated with or endorsed by Yaesu. No firmware is included in this page;
@@ -123,6 +191,8 @@ class ARM {
     this.pc = 0;
     this.n = 0; this.z = 0; this.c = 0; this.v = 0; this.q = 0; this.ge = 0;
     this.T = 0; this.it = 0;
+    this.brk = false; this.brkOnUnmask = false;
+    this.secureAF = false;   // Secure state: software may change CPSR.A/F (the real RZ/A1H); off = as Unicorn/QEMU   // end run() early when IRQs get unmasked (opt-in)
     this.mode = 0x13; this.ctl = 0x1C0;         // ctl = cpsr bits 9:6 (E A I F)
     this.bankSP = new Int32Array(6); this.bankLR = new Int32Array(6); this.spsr = new Int32Array(6);
     this.fiqR = new Int32Array(5); this.usrR = new Int32Array(5);
@@ -226,14 +296,15 @@ class ARM {
   setCPSR(v, mask) {            // MSR CPSR: mask bit 3 = flags, 0 = control
     if (mask & 8) { this.n = v >>> 31; this.z = v >>> 30 & 1; this.c = v >>> 29 & 1; this.v = v >>> 28 & 1; this.q = v >>> 27 & 1; }
     if (mask & 4) this.ge = v >>> 16 & 15;
-    // A (0x100) and F (0x40) can't be changed by software, as in QEMU's Cortex-A9 (SCR.AW/FW = 0)
-    if (mask & 2) this.ctl = (this.ctl & ~0x200) | (v & 0x200);                              // x field: E
-    if ((mask & 1) && this.mode !== 0x10) { this.ctl = (this.ctl & ~0x80) | (v & 0x80); this.setMode(v & 0x1F); }  // c field: I, mode
+    // A (0x100) and F (0x40) can't be changed by software, as in QEMU's Cortex-A9 (SCR.AW/FW = 0), unless
+    // secureAF is set: the RZ/A1H runs in Secure state, where they can
+    if (mask & 2) { const m = this.secureAF && this.mode !== 0x10 ? 0x300 : 0x200; this.ctl = (this.ctl & ~m) | (v & m); }   // x field: E (and A)
+    if ((mask & 1) && this.mode !== 0x10) { const m = this.secureAF ? 0xC0 : 0x80; this.ctl = (this.ctl & ~m) | (v & m); this.setMode(v & 0x1F); if (this.brkOnUnmask && !(this.ctl & 0x80)) this.brk = true; }  // c field: I, mode
   }
   setCPSRAll(v) {               // exception return: everything, including T and IT
     this.n = v >>> 31; this.z = v >>> 30 & 1; this.c = v >>> 29 & 1; this.v = v >>> 28 & 1; this.q = v >>> 27 & 1;
     this.ge = v >>> 16 & 15; this.it = (v >>> 25 & 3) | (v >>> 10 & 0x3F) << 2;
-    this.ctl = (this.ctl & 0x140) | (v & 0x280); this.T = v >>> 5 & 1;
+    this.ctl = this.secureAF ? (v & 0x3C0) : (this.ctl & 0x140) | (v & 0x280); this.T = v >>> 5 & 1; if (this.brkOnUnmask && !(this.ctl & 0x80)) this.brk = true;
     this.setMode(v & 0x1F);
   }
   getSPSR() { const b = BANK[this.mode]; return b > 0 ? this.spsr[b] >>> 0 : this.getCPSR(); }
@@ -337,11 +408,12 @@ class ARM {
   }
 
   // ---------------- run ----------------
-  // Execute exactly `count` instructions (or until a stop). Returns the number executed.
+  // Execute `count` instructions, or fewer if a stop or `brk` (set by a peripheral write that can make an
+  // interrupt due at once) ends the slice early. Returns the number executed.
   run(count) {
     let i = 0;
     try {
-      for (; i < count; i++) {
+      for (; i < count && !this.brk; i++) {
         if (this.T) { if (this.stepThumb() === SKIP) i--; } else this.stepArm();
       }
       while (this.T && (this.it & 15)) { if (this.stepThumb() !== SKIP) this.extra++; }   // never stop inside an IT block (as Unicorn)
@@ -412,8 +484,8 @@ class ARM {
     if ((op & 0x0FFFFF00) === 0x057FF000) return;     // CLREX/DSB/DMB/ISB
     if ((op & 0x0FF1FE20) === 0x01000000) {           // CPS
       if (op & 0x80000 && this.mode !== 0x10) {
-        const bits = (op & 0x80) ? 0x80 : 0;
-        if (op & 0x40000) this.ctl |= bits; else this.ctl &= ~bits;
+        const bits = this.secureAF ? (op & 0x1C0) : (op & 0x80) ? 0x80 : 0;
+        if (op & 0x40000) this.ctl |= bits; else { this.ctl &= ~bits; if (this.brkOnUnmask && !(this.ctl & 0x80)) this.brk = true; }
       }
       if (op & 0x20000) this.setMode(op & 0x1F);
       return;
@@ -900,8 +972,8 @@ class ARM {
       case 6:
         if ((hw & 0xFFE8) === 0xB660) {                // CPS
           if (this.mode !== 0x10) {
-            const bits = (hw & 2) ? 0x80 : 0;
-            if (hw & 0x10) this.ctl |= bits; else this.ctl &= ~bits;
+            const bits = this.secureAF ? ((hw & 4) << 6 | (hw & 2) << 6 | (hw & 1) << 6) : (hw & 2) ? 0x80 : 0;
+            if (hw & 0x10) this.ctl |= bits; else { this.ctl &= ~bits; if (this.brkOnUnmask && !(this.ctl & 0x80)) this.brk = true; }
           }
           return;
         }
@@ -1090,8 +1162,8 @@ class ARM {
           if (hw2 & 0x700) {
             const imod = (hw2 >>> 9) & 3;
             if (imod & 2 && this.mode !== 0x10) {
-              const bits = (hw2 & 0x40) ? 0x80 : 0;
-              if (imod === 3) this.ctl |= bits; else this.ctl &= ~bits;
+              const bits = this.secureAF ? ((hw2 & 0xE0) << 1) : (hw2 & 0x40) ? 0x80 : 0;
+              if (imod === 3) this.ctl |= bits; else { this.ctl &= ~bits; if (this.brkOnUnmask && !(this.ctl & 0x80)) this.brk = true; }
             }
             if (hw2 & 0x100) this.setMode(hw2 & 0x1F);
           }
@@ -1213,6 +1285,1234 @@ class ARM {
   }
 }
 
+// ---- rx.js ----
+// Renesas RX (RXv2 subset, as used by the FT-710 MAIN firmware on an RX651) interpreter.
+// Written from the RX Family software manual; instruction decoding checked against GNU objdump
+// (every instruction in the MAIN image must decode to the same text and length).
+//
+// Each instruction is decoded once into {n: length, t: objdump-style text, x: closure} and cached
+// for code in flash. Memory: RAM 0x00000000 (256 KB), expansion RAM 0x00800000 (384 KB),
+// data flash 0x00100000 (32 KB, erased), code flash = the image at 0xFFF80000. Everything in the
+// I/O areas goes to this.ioRead(a, size) / this.ioWrite(a, size, v), set by the machine.
+
+class RXStop extends Error {}
+
+const CC = ["eq", "ne", "c", "nc", "gtu", "leu", "pz", "n", "ge", "lt", "gt", "le", "o", "no", "<invalid>", "<invalid>"];
+const CR = ["psw", "pc", "usp", "fpsw", null, null, null, null, "bpsw", "bpc", "isp", "fintv", "intb", "extb", null, null];
+const FLAG = { 0: "c", 1: "z", 2: "s", 3: "o", 8: "i", 9: "u" };
+const SZN = ["", ".b", ".w", "", ".l"];
+const DSP3 = [8, 9, 10, 3, 4, 5, 6, 7];
+const f32 = new Float32Array(1), u32 = new Uint32Array(f32.buffer);
+const toF = (v) => { u32[0] = v; return f32[0]; };
+const fromF = (x) => { f32[0] = x; return u32[0] | 0; };
+const hex = (v) => "0x" + (v >>> 0).toString(16);
+const fmtImm = (v) => (v > 999 || v < -999) ? hex(v) : String(v);
+const sx8 = (v) => (v << 24) >> 24, sx16 = (v) => (v << 16) >> 16, sx24 = (v) => (v << 8) >> 8;
+
+// memex: 0 .b (signed), 1 .w (signed), 2 .l, 3 .uw ; "ub" = short-form unsigned byte
+const MEMEX = [{ sz: 1, sx: true, n: ".b" }, { sz: 2, sx: true, n: ".w" }, { sz: 4, sx: false, n: ".l" }, { sz: 2, sx: false, n: ".uw" }];
+const UB = { sz: 1, sx: false, n: ".ub" };
+const LONG = MEMEX[2];
+
+class RX {
+  constructor(flashImage) {
+    this.ram = new Uint8Array(0x40000);
+    this.eram = new Uint8Array(0x60000);
+    this.dflash = new Uint8Array(0x8000).fill(0xFF);
+    this.flash = flashImage;                       // 512 KB at 0xFFF80000
+    this.flashBase = 0xFFF80000;
+    this.R = new Int32Array(16);
+    this.pc = 0;
+    this.c = 0; this.z = 0; this.s = 0; this.o = 0;
+    this.I = 0; this.U = 0; this.PM = 0; this.IPL = 0;
+    this.usp = 0; this.isp = 0; this.intb = 0; this.extb = 0xFFFFFF80;
+    this.bpsw = 0; this.bpc = 0; this.fintv = 0; this.fpsw = 0;
+    this.acc = [0n, 0n];                           // DSP accumulators A0/A1 (72-bit, as signed BigInt)
+    this.ioRead = (a, size) => 0;
+    this.ioWrite = (a, size, v) => {};
+    this.cache = new Array(flashImage.length);
+    this.waiting = false;
+    this.stopReason = null;
+    this.executed = 0;
+    this.cur = 0;                                  // address of the instruction being executed
+  }
+
+  stop(msg) { throw new RXStop(msg); }
+
+  // ---------------- memory ----------------
+  isIO(a) { return (a >= 0x80000 && a < 0x100000) || (a >= 0x7F0000 && a < 0x800000); }
+  rd8(a) {
+    a >>>= 0;
+    if (a < 0x40000) return this.ram[a];
+    if (a >= this.flashBase) return this.flash[a - this.flashBase];
+    if (a >= 0x800000 && a < 0x860000) return this.eram[a - 0x800000];
+    if (this.isIO(a)) return this.ioRead(a, 1) & 0xFF;
+    if (a >= 0x100000 && a < 0x108000) return this.dflash[a - 0x100000];
+    this.stop(`read from unmapped ${hex(a)} at PC ${hex(this.cur)}`);
+  }
+  rd16(a) {
+    a >>>= 0;
+    if (this.isIO(a)) return this.ioRead(a, 2) & 0xFFFF;
+    return this.rd8(a) | (this.rd8(a + 1) << 8);
+  }
+  rd32(a) {
+    a >>>= 0;
+    if (a < 0x3FFFD) { const m = this.ram; return m[a] | (m[a + 1] << 8) | (m[a + 2] << 16) | (m[a + 3] << 24); }
+    if (this.isIO(a)) return this.ioRead(a, 4) | 0;
+    return this.rd8(a) | (this.rd8(a + 1) << 8) | (this.rd8(a + 2) << 16) | (this.rd8(a + 3) << 24);
+  }
+  wr8(a, v) {
+    a >>>= 0;
+    if (a < 0x40000) { this.ram[a] = v; return; }
+    if (a >= 0x800000 && a < 0x860000) { this.eram[a - 0x800000] = v; return; }
+    if (this.isIO(a)) { this.ioWrite(a, 1, v & 0xFF); return; }
+    if (a >= this.flashBase) { this.stop(`write to flash ${hex(a)} at PC ${hex(this.cur)}`); }
+    this.stop(`write to unmapped ${hex(a)} at PC ${hex(this.cur)}`);
+  }
+  wr16(a, v) {
+    a >>>= 0;
+    if (this.isIO(a)) { this.ioWrite(a, 2, v & 0xFFFF); return; }
+    this.wr8(a, v); this.wr8(a + 1, v >> 8);
+  }
+  wr32(a, v) {
+    a >>>= 0;
+    if (a < 0x3FFFD) { const m = this.ram; m[a] = v; m[a + 1] = v >> 8; m[a + 2] = v >> 16; m[a + 3] = v >> 24; return; }
+    if (this.isIO(a)) { this.ioWrite(a, 4, v | 0); return; }
+    this.wr8(a, v); this.wr8(a + 1, v >> 8); this.wr8(a + 2, v >> 16); this.wr8(a + 3, v >> 24);
+  }
+  ld(a, sz, sx) {
+    if (sz === 4) return this.rd32(a);
+    if (sz === 1) { const v = this.rd8(a); return sx ? sx8(v) : v; }
+    const v = this.rd16(a); return sx ? sx16(v) : v;
+  }
+  st(a, v, sz) { if (sz === 4) this.wr32(a, v); else if (sz === 1) this.wr8(a, v); else this.wr16(a, v); }
+  readBytes(a, n) { const o = new Uint8Array(n); for (let i = 0; i < n; i++) o[i] = this.rd8(a + i); return o; }
+
+  // ---------------- PSW / control registers ----------------
+  getPSW() { return (this.c | this.z << 1 | this.s << 2 | this.o << 3 | this.I << 16 | this.U << 17 | this.PM << 20 | this.IPL << 24) >>> 0; }
+  setPSW(v) {
+    const nu = (v >>> 17) & 1;
+    if (nu !== this.U) {
+      if (this.U) this.usp = this.R[0]; else this.isp = this.R[0];
+      this.R[0] = nu ? this.usp : this.isp;
+      this.U = nu;
+    }
+    if (!this.I && ((v >>> 16) & 1)) this.brk = true;   // interrupts enabled again: check pending ones now
+    this.c = v & 1; this.z = (v >>> 1) & 1; this.s = (v >>> 2) & 1; this.o = (v >>> 3) & 1;
+    this.I = (v >>> 16) & 1; this.PM = (v >>> 20) & 1; this.IPL = (v >>> 24) & 15;
+  }
+  getCR(n) {
+    switch (n) {
+      case 0: return this.getPSW();
+      case 1: return this.cur;
+      case 2: return this.U ? this.R[0] : this.usp;
+      case 3: return this.fpsw;
+      case 8: return this.bpsw; case 9: return this.bpc;
+      case 10: return this.U ? this.isp : this.R[0];
+      case 11: return this.fintv; case 12: return this.intb; case 13: return this.extb;
+    }
+    this.stop(`mvfc from cr${n} at PC ${hex(this.cur)}`);
+  }
+  setCR(n, v) {
+    switch (n) {
+      case 0: this.setPSW(v); return;
+      case 2: if (this.U) this.R[0] = v; else this.usp = v; return;
+      case 3: this.fpsw = v; return;
+      case 8: this.bpsw = v; return; case 9: this.bpc = v; return;
+      case 10: if (this.U) this.isp = v; else this.R[0] = v; return;
+      case 11: this.fintv = v; return; case 12: this.intb = v; return; case 13: this.extb = v; return;
+    }
+    this.stop(`mvtc to cr${n} at PC ${hex(this.cur)}`);
+  }
+  cond(c) {
+    switch (c) {
+      case 0: return this.z; case 1: return !this.z;
+      case 2: return this.c; case 3: return !this.c;
+      case 4: return this.c && !this.z; case 5: return !this.c || this.z;
+      case 6: return !this.s; case 7: return this.s;
+      case 8: return !(this.s ^ this.o); case 9: return this.s ^ this.o;
+      case 10: return !((this.s ^ this.o) | this.z); case 11: return (this.s ^ this.o) | this.z;
+      case 12: return this.o; case 13: return !this.o;
+      case 14: return 1;
+    }
+    return 0;
+  }
+  push(v) { this.R[0] -= 4; this.wr32(this.R[0], v); }
+  pop() { const v = this.rd32(this.R[0]); this.R[0] += 4; return v; }
+
+  // Accept an interrupt / software interrupt: PSW and PC go on the interrupt stack.
+  interrupt(vec, ipl) {
+    const psw = this.getPSW();
+    this.setPSW((psw & ~((1 << 16) | (1 << 17) | (1 << 20) | (15 << 24))) | ((ipl === undefined ? this.IPL : ipl) << 24));
+    this.push(psw); this.push(this.pc);
+    this.pc = this.rd32(this.intb + vec * 4) >>> 0;
+    this.waiting = false;
+  }
+
+  // ---------------- ALU helpers (32-bit, set flags) ----------------
+  zs(v) { this.z = v === 0 ? 1 : 0; this.s = v >>> 31; return v; }
+  add(a, b, cin) {
+    a >>>= 0; b >>>= 0;
+    const r = a + b + cin, res = r >>> 0;
+    this.c = r > 0xFFFFFFFF ? 1 : 0; this.o = ((~(a ^ b) & (a ^ res)) >>> 31);
+    this.z = res === 0 ? 1 : 0; this.s = res >>> 31;
+    return res | 0;
+  }
+  sub(a, b) { return this.add(a, ~b, 1); }
+  fz(v) { this.z = (v & 0x7FFFFFFF) === 0 ? 1 : 0; this.s = v >>> 31; return v; }
+  f2i(x, unsigned, mode) {         // mode 0 truncate, 1 nearest-even
+    if (Number.isNaN(x)) return unsigned ? 0 : 0x7FFFFFFF;
+    let t = mode ? Math.round(x) : Math.trunc(x);
+    if (mode && Math.abs(x % 1) === 0.5) t = 2 * Math.round(x / 2);
+    if (unsigned) return (t < 0 ? 0 : t > 0xFFFFFFFF ? 0xFFFFFFFF : t) | 0;
+    return (t < -2147483648 ? -2147483648 : t > 2147483647 ? 2147483647 : t) | 0;
+  }
+
+  // ---------------- operands ----------------
+  // {k:0 reg r} {k:1 imm v} {k:2 mem r d sz sx zi n} {k:3 idx ri rb sz sx} {k:4 [r+]} {k:5 [-r]}
+  rd(o) {
+    switch (o.k) {
+      case 0: return this.R[o.r];
+      case 1: return o.v;
+      case 2: return this.ld((this.R[o.r] + o.d) >>> 0, o.sz, o.sx);
+      case 3: return this.ld((this.R[o.rb] + this.R[o.ri] * o.sz) >>> 0, o.sz, o.sx);
+      case 4: { const a = this.R[o.r] >>> 0; this.R[o.r] += o.sz; return this.ld(a, o.sz, o.sx); }
+      case 5: { this.R[o.r] -= o.sz; return this.ld(this.R[o.r] >>> 0, o.sz, o.sx); }
+    }
+  }
+  addr(o) { return o.k === 2 ? (this.R[o.r] + o.d) >>> 0 : (this.R[o.rb] + this.R[o.ri] * o.sz) >>> 0; }
+  wr(o, v) {          // register: full 32-bit write; memory: truncated to o.sz
+    switch (o.k) {
+      case 0: this.R[o.r] = v; return;
+      case 2: this.st((this.R[o.r] + o.d) >>> 0, v, o.sz); return;
+      case 3: this.st((this.R[o.rb] + this.R[o.ri] * o.sz) >>> 0, v, o.sz); return;
+      case 4: { const a = this.R[o.r] >>> 0; this.R[o.r] += o.sz; this.st(a, v, o.sz); return; }
+      case 5: { this.R[o.r] -= o.sz; this.st(this.R[o.r] >>> 0, v, o.sz); return; }
+    }
+  }
+  static ot(o, withSize) {
+    switch (o.k) {
+      case 0: return "r" + o.r;
+      case 1: return "#" + fmtImm(o.v);
+      case 2: return (o.zi ? "" : o.d) + "[r" + o.r + "]" + (withSize ? o.n : "");
+      case 3: return `[r${o.ri}, r${o.rb}]`;
+      case 4: return `[r${o.r}+]`;
+      case 5: return `[-r${o.r}]`;
+    }
+  }
+
+  // ---------------- run ----------------
+  fetch(pc) {
+    const off = pc - this.flashBase;
+    if (off >= 0) { let d = this.cache[off]; if (!d) d = this.cache[off] = this.decode(pc); return d; }
+    return this.decode(pc);
+  }
+  step() {
+    const d = this.fetch(this.pc);
+    this.cur = this.pc;
+    this.pc = (this.pc + d.n) >>> 0;
+    d.x();
+  }
+  run(count) {
+    let i = 0;
+    try {
+      for (; i < count && !this.waiting && !this.brk; i++) {
+        const pc = this.pc, off = pc - this.flashBase;
+        let d = off >= 0 ? this.cache[off] : undefined;
+        if (!d) d = this.fetch(pc);
+        this.cur = pc;
+        this.pc = (pc + d.n) >>> 0;
+        d.x();
+      }
+    } catch (e) {
+      if (e instanceof RXStop) { this.stopReason = e.message; this.pc = this.cur; }
+      else throw e;
+    }
+    this.executed += i;
+    return i;
+  }
+
+  // ---------------- decoder ----------------
+  decode(pc) {
+    const cpu = this, R = this.R;
+    let n = 0;
+    const b = () => this.rd8(pc + n++);
+    const i8 = () => sx8(b()), u16 = () => { const v = b(); return v | (b() << 8); };
+    const i16 = () => sx16(u16()), u24 = () => { const v = u16(); return v | (b() << 16); }, i24 = () => sx24(u24());
+    const u32 = () => (u16() | (u16() << 16)) | 0;
+    // immediate by li field: 1 simm8, 2 simm16, 3 simm24, 0 imm32
+    const imm = (li) => li === 1 ? i8() : li === 2 ? i16() : li === 3 ? i24() : u32();
+    const REG = (r) => ({ k: 0, r });
+    const IMM = (v) => ({ k: 1, v: v | 0 });
+    // memory operand from ld field (0 [r], 1 dsp8, 2 dsp16, 3 register) with memex-like size info
+    const MEM = (ld, r, m) => {
+      if (ld === 3) return REG(r);
+      if (ld === 0) return { k: 2, r, d: 0, sz: m.sz, sx: m.sx, zi: true, n: m.n };
+      const d = (ld === 1 ? b() : u16()) * m.sz;
+      return { k: 2, r, d, sz: m.sz, sx: m.sx, zi: false, n: m.n };
+    };
+    const ot = RX.ot;
+    const out = (t, x) => ({ n, t, x });
+    const bad = () => {
+      const bytes = []; for (let i = 0; i < Math.max(n, 1); i++) bytes.push(this.rd8(pc + i));
+      return { n: Math.max(n, 1), t: ".byte " + bytes.map(v => "0x" + v.toString(16).padStart(2, "0")).join(" "), x: () => cpu.stop(`unhandled instruction ${bytes.map(v => v.toString(16).padStart(2, "0")).join(" ")} at PC ${hex(pc)}`) };
+    };
+    const tgt = (d) => (pc + d) >>> 0;
+    const br = (name, d) => { const t = tgt(d); return out(`${name} ${hex(t)}`, () => { cpu.pc = t; }); };
+    const bcc = (c, sfx, d) => { const t = tgt(d); return out(`b${CC[c]}.${sfx} ${hex(t)}`, () => { if (cpu.cond(c)) cpu.pc = t; }); };
+    const bsr = (sfx, d) => { const t = tgt(d); return out(`bsr.${sfx} ${hex(t)}`, () => { cpu.push(cpu.pc); cpu.pc = t; }); };
+
+    // generic "op src, rd" with 32-bit register destination
+    const alu = (name, src, rd, sizeTxt) => {
+      const t = `${name} ${ot(src, sizeTxt)}, r${rd}`;
+      switch (name) {
+        case "sub": return out(t, () => { R[rd] = cpu.sub(R[rd], cpu.rd(src)); });
+        case "cmp": return out(t, () => { cpu.sub(R[rd], cpu.rd(src)); });
+        case "add": return out(t, () => { R[rd] = cpu.add(R[rd], cpu.rd(src), 0); });
+        case "adc": return out(t, () => { R[rd] = cpu.add(R[rd], cpu.rd(src), cpu.c); });
+        case "sbb": return out(t, () => { R[rd] = cpu.add(R[rd], ~cpu.rd(src), cpu.c); });
+        case "mul": return out(t, () => { R[rd] = Math.imul(R[rd], cpu.rd(src)); });
+        case "and": return out(t, () => { R[rd] = cpu.zs((R[rd] & cpu.rd(src)) >>> 0) | 0; });
+        case "or": return out(t, () => { R[rd] = cpu.zs((R[rd] | cpu.rd(src)) >>> 0) | 0; });
+        case "xor": return out(t, () => { R[rd] = cpu.zs((R[rd] ^ cpu.rd(src)) >>> 0) | 0; });
+        case "tst": return out(t, () => { cpu.zs((R[rd] & cpu.rd(src)) >>> 0); });
+        case "max": return out(t, () => { const v = cpu.rd(src) | 0; if (v > R[rd]) R[rd] = v; });
+        case "min": return out(t, () => { const v = cpu.rd(src) | 0; if (v < R[rd]) R[rd] = v; });
+        case "emul": case "emulu": {
+          if (rd === 15) return bad();
+          return out(t, () => {
+            const v = cpu.rd(src);
+            const p = name === "emul" ? BigInt(R[rd] | 0) * BigInt(v | 0) : BigInt(R[rd] >>> 0) * BigInt(v >>> 0);
+            R[rd] = Number(p & 0xFFFFFFFFn) | 0; R[rd + 1] = Number((p >> 32n) & 0xFFFFFFFFn) | 0;
+          });
+        }
+        case "div": return out(t, () => {
+          const v = cpu.rd(src) | 0, a = R[rd] | 0;
+          if (v === 0 || (a === -2147483648 && v === -1)) { cpu.o = 1; return; }
+          cpu.o = 0; R[rd] = (a / v) | 0;
+        });
+        case "divu": return out(t, () => {
+          const v = cpu.rd(src) >>> 0, a = R[rd] >>> 0;
+          if (v === 0) { cpu.o = 1; return; }
+          cpu.o = 0; R[rd] = Math.floor(a / v) | 0;
+        });
+        case "xchg": return out(t, () => {
+          if (src.k === 0) { const v = R[src.r]; R[src.r] = R[rd]; R[rd] = v; return; }
+          const a = cpu.addr(src), v = cpu.ld(a, src.sz, src.sx); cpu.st(a, R[rd], src.sz); R[rd] = v;
+        });
+        case "itof": return out(t, () => { R[rd] = cpu.fz(fromF(cpu.rd(src) | 0)); });
+        case "utof": return out(t, () => { R[rd] = cpu.fz(fromF(cpu.rd(src) >>> 0)); });
+        case "fadd": return out(t, () => { R[rd] = cpu.fz(fromF(toF(R[rd]) + toF(cpu.rd(src)))); });
+        case "fsub": return out(t, () => { R[rd] = cpu.fz(fromF(toF(R[rd]) - toF(cpu.rd(src)))); });
+        case "fmul": return out(t, () => { R[rd] = cpu.fz(fromF(toF(R[rd]) * toF(cpu.rd(src)))); });
+        case "fdiv": return out(t, () => { R[rd] = cpu.fz(fromF(toF(R[rd]) / toF(cpu.rd(src)))); });
+        case "fsqrt": return out(t, () => { R[rd] = cpu.fz(fromF(Math.sqrt(toF(cpu.rd(src))))); });
+        case "fcmp": return out(t, () => {
+          const a = toF(R[rd]), v = toF(cpu.rd(src));
+          cpu.z = a === v ? 1 : 0; cpu.s = a < v ? 1 : 0; cpu.o = (Number.isNaN(a) || Number.isNaN(v)) ? 1 : 0;
+        });
+        case "ftoi": return out(t, () => { R[rd] = cpu.zs(cpu.f2i(toF(cpu.rd(src)), false, 0) >>> 0) | 0; });
+        case "ftou": return out(t, () => { R[rd] = cpu.zs(cpu.f2i(toF(cpu.rd(src)), true, 0) >>> 0) | 0; });
+        case "round": return out(t, () => { R[rd] = cpu.zs(cpu.f2i(toF(cpu.rd(src)), false, 1) >>> 0) | 0; });
+        case "not": return out(t, () => { R[rd] = cpu.zs((~cpu.rd(src)) >>> 0) | 0; });
+        case "neg": return out(t, () => { const v = cpu.rd(src) | 0; R[rd] = cpu.sub(0, v); cpu.c = R[rd] === 0 ? 1 : 0; });
+        case "abs": return out(t, () => { const v = cpu.rd(src) | 0; cpu.o = v === -2147483648 ? 1 : 0; R[rd] = cpu.zs(Math.abs(v) >>> 0) | 0; });
+        case "stz": return out(t, () => { if (cpu.z) R[rd] = cpu.rd(src); });
+        case "stnz": return out(t, () => { if (!cpu.z) R[rd] = cpu.rd(src); });
+      }
+      return bad();
+    };
+    // 3-operand: rd = srcb OP srca  (printed "op srca, srcb, rd")
+    const alu3 = (name, ra, rb, rd) => {
+      const t = `${name} r${ra}, r${rb}, r${rd}`;
+      switch (name) {
+        case "sub": return out(t, () => { R[rd] = cpu.sub(R[rb], R[ra]); });
+        case "add": return out(t, () => { R[rd] = cpu.add(R[rb], R[ra], 0); });
+        case "mul": return out(t, () => { R[rd] = Math.imul(R[rb], R[ra]); });
+        case "and": return out(t, () => { R[rd] = cpu.zs((R[rb] & R[ra]) >>> 0) | 0; });
+        case "or": return out(t, () => { R[rd] = cpu.zs((R[rb] | R[ra]) >>> 0) | 0; });
+        case "xor": return out(t, () => { R[rd] = cpu.zs((R[rb] ^ R[ra]) >>> 0) | 0; });
+        case "fsub": return out(t, () => { R[rd] = cpu.fz(fromF(toF(R[rb]) - toF(R[ra]))); });
+        case "fadd": return out(t, () => { R[rd] = cpu.fz(fromF(toF(R[rb]) + toF(R[ra]))); });
+        case "fmul": return out(t, () => { R[rd] = cpu.fz(fromF(toF(R[rb]) * toF(R[ra]))); });
+      }
+      return bad();
+    };
+    const shift = (kind, amt, rs, rd, txt) => out(txt, () => {
+      const nsh = (amt === null ? R[rs] : amt) & 31, v = R[rs === null || amt === null ? rd : rs] >>> 0;
+      let res;
+      if (kind === 0) {            // shlr
+        if (nsh === 0) { res = v; cpu.c = 0; } else { cpu.c = (v >>> (nsh - 1)) & 1; res = v >>> nsh; }
+      } else if (kind === 1) {     // shar
+        if (nsh === 0) { res = v; cpu.c = 0; } else { cpu.c = ((v | 0) >> (nsh - 1)) & 1; res = (v | 0) >> nsh; }
+        cpu.o = 0;
+      } else {                     // shll
+        if (nsh === 0) { res = v; cpu.c = 0; cpu.o = 0; }
+        else { cpu.c = (v >>> (32 - nsh)) & 1; const top = (v | 0) >> (31 - nsh); cpu.o = (top !== 0 && top !== -1) ? 1 : 0; res = v << nsh; }
+      }
+      R[rd] = cpu.zs(res >>> 0) | 0;
+    });
+
+    const op = b();
+    switch (op >> 4) {
+      case 0x0:
+        switch (op) {
+          case 0x00: return out("brk", () => { cpu.interrupt(0); });
+          case 0x02: return out("rts", () => { cpu.pc = cpu.pop() >>> 0; });
+          case 0x03: return out("nop", () => {});
+          case 0x04: return br("bra.a", i24());
+          case 0x05: return bsr("a", i24());
+          case 0x06: return this.decode06(pc, b, n, MEM, alu, bad, out, (v) => { n = v; }, () => n);
+        }
+        if (op >= 0x08) return br("bra.s", DSP3[op & 7]);
+        return bad();
+      case 0x1: return bcc((op >> 3) & 1, "s", DSP3[op & 7]);
+      case 0x2: {
+        const d = i8();
+        if (op === 0x2E) return br("bra.b", d);
+        if (op === 0x2F) return bad();
+        return bcc(op & 15, "b", d);
+      }
+      case 0x3: {
+        if (op === 0x38) return br("bra.w", i16());
+        if (op === 0x39) return bsr("w", i16());
+        if (op === 0x3A || op === 0x3B) return bcc(op & 1, "w", i16());
+        if (op >= 0x3C && op <= 0x3E) {
+          const sz = 1 << (op & 3), b1 = b(), rd = (b1 >> 4) & 7, dsp = (((b1 >> 7) << 4) | (b1 & 15)) * sz, v = b();
+          const dst = { k: 2, r: rd, d: dsp, sz, sx: false, zi: false };
+          return out(`mov${SZN[sz]} #${fmtImm(v)}, ${ot(dst)}`, () => { cpu.st((R[rd] + dsp) >>> 0, v, sz); });
+        }
+        if (op === 0x3F) {
+          const b1 = b(), ra = b1 >> 4, rb = b1 & 15, v = b() * 4;
+          return out(`rtsd #${fmtImm(v)}, r${ra}-r${rb}`, () => {
+            R[0] += v - (rb - ra + 1) * 4;
+            for (let r = ra; r <= rb; r++) R[r] = cpu.pop();
+            cpu.pc = cpu.pop() >>> 0;
+          });
+        }
+        return bad();
+      }
+      case 0x4: case 0x5: {
+        const b1 = b(), rs = b1 >> 4, rd = b1 & 15, ss = op & 3;
+        if (op >= 0x58) {         // movu
+          const sz = (op >> 2) & 1 ? 2 : 1, m = { sz, sx: false, n: "" };
+          const src = MEM(ss, rs, m);
+          return out(`movu${SZN[sz]} ${ot(src)}, r${rd}`, src.k === 0
+            ? () => { R[rd] = R[rs] & (sz === 1 ? 0xFF : 0xFFFF); }
+            : () => { R[rd] = cpu.rd(src); });
+        }
+        const name = ["sub", "cmp", "add", "mul", "and", "or"][(op >> 2) & 7];
+        return alu(name, MEM(ss, rs, UB), rd, true);
+      }
+      case 0x6: {
+        const b1 = b(), hi = b1 >> 4, lo = b1 & 15;
+        switch (op) {
+          case 0x60: return alu("sub", IMM(hi), lo);
+          case 0x61: return alu("cmp", IMM(hi), lo);
+          case 0x62: return alu("add", IMM(hi), lo);
+          case 0x63: return alu("mul", IMM(hi), lo);
+          case 0x64: return alu("and", IMM(hi), lo);
+          case 0x65: return alu("or", IMM(hi), lo);
+          case 0x66: return out(`mov.l #${hi}, r${lo}`, () => { R[lo] = hi; });
+          case 0x67: { const v = b1 * 4; return out(`rtsd #${fmtImm(v)}`, () => { R[0] += v; cpu.pc = cpu.pop() >>> 0; }); }
+          case 0x68: case 0x69: { const s = ((op & 1) << 4) | hi; return shift(0, s, null, lo, `shlr #${s}, r${lo}`); }
+          case 0x6A: case 0x6B: { const s = ((op & 1) << 4) | hi; return shift(1, s, null, lo, `shar #${s}, r${lo}`); }
+          case 0x6C: case 0x6D: { const s = ((op & 1) << 4) | hi; return shift(2, s, null, lo, `shll #${s}, r${lo}`); }
+          case 0x6E: if (hi === 0 || hi > lo) return bad(); return out(`pushm r${hi}-r${lo}`, () => { for (let r = lo; r >= hi; r--) cpu.push(R[r]); });
+          case 0x6F: if (hi === 0 || hi > lo) return bad(); return out(`popm r${hi}-r${lo}`, () => { for (let r = hi; r <= lo; r++) R[r] = cpu.pop(); });
+        }
+        return bad();
+      }
+      case 0x7: return this.decode7(op, b, imm, i8, IMM, REG, alu, shift, out, bad, () => n);
+      case 0x8: case 0x9: case 0xA: case 0xB: {
+        const b1 = b(), a = (b1 >> 7) & 1, r1 = (b1 >> 4) & 7, bb = (b1 >> 3) & 1, r2 = b1 & 7;
+        const szf = (op >> 4) & 3, load = (op >> 3) & 1, dsp5 = ((op & 7) << 2) | (a << 1) | bb;
+        if (szf === 3) {          // movu.size dsp5[rs], rd
+          const sz = load ? 2 : 1, d = dsp5 * sz, src = { k: 2, r: r1, d, sz, sx: false, zi: false };
+          return out(`movu${SZN[sz]} ${ot(src)}, r${r2}`, () => { R[r2] = cpu.ld((R[r1] + d) >>> 0, sz, false); });
+        }
+        const sz = 1 << szf, d = dsp5 * sz;
+        if (load) {
+          const src = { k: 2, r: r1, d, sz, sx: true, zi: false };
+          return out(`mov${SZN[sz]} ${ot(src)}, r${r2}`, () => { R[r2] = cpu.ld((R[r1] + d) >>> 0, sz, true); });
+        }
+        const dst = { k: 2, r: r1, d, sz, zi: false };   // r1 = dst, r2 = src
+        return out(`mov${SZN[sz]} r${r2}, ${ot(dst)}`, () => { cpu.st((R[r1] + d) >>> 0, R[r2], sz); });
+      }
+      case 0xC: case 0xD: case 0xE: {
+        const sz = 1 << ((op >> 4) & 3), sd = (op >> 2) & 3, ss = op & 3, b1 = b();
+        // register -> memory stores keep the destination in the high nibble
+        const swap = ss === 3 && sd !== 3, rs = swap ? b1 & 15 : b1 >> 4, rd = swap ? b1 >> 4 : b1 & 15;
+        const m = { sz, sx: true, n: "" };
+        const src = MEM(ss, rs, m), dst = MEM(sd, rd, m);
+        const t = `mov${SZN[sz]} ${ot(src)}, ${ot(dst)}`;
+        if (dst.k === 0) {
+          if (src.k === 0) return out(t, sz === 4 ? () => { R[rd] = R[rs]; } : sz === 1 ? () => { R[rd] = sx8(R[rs]); } : () => { R[rd] = sx16(R[rs]); });
+          return out(t, () => { R[rd] = cpu.rd(src); });
+        }
+        return out(t, () => { cpu.wr(dst, cpu.rd(src)); });
+      }
+      case 0xF: return this.decodeF(op, pc, b, imm, i8, u16, IMM, REG, MEM, alu, alu3, shift, out, bad, () => n);
+    }
+    return bad();
+  }
+
+  decode06(pc, b, n0, MEM, alu, bad, out) {
+    const b1 = b(), mx = b1 >> 6, opc = (b1 >> 2) & 15, ss = b1 & 3;
+    const m = MEMEX[mx];                  // ss = 3: register source (redundant encoding, objdump accepts it)
+    if (opc <= 5) {
+      const b2 = b(), rs = b2 >> 4, rd = b2 & 15;
+      return alu(["sub", "cmp", "add", "mul", "and", "or"][opc], MEM(ss, rs, m), rd, true);
+    }
+    if (opc === 8) {
+      const b2 = b(), b3 = b(), rs = b3 >> 4, rd = b3 & 15;
+      const name = { 0x00: "sbb", 0x02: "adc", 0x04: "max", 0x05: "min", 0x06: "emul", 0x07: "emulu", 0x08: "div", 0x09: "divu", 0x0C: "tst", 0x0D: "xor", 0x10: "xchg", 0x11: "itof", 0x15: "utof" }[b2];
+      if (!name || ((name === "sbb" || name === "adc") && mx !== 2)) return bad();
+      return alu(name, MEM(ss, rs, m), rd, true);
+    }
+    return bad();
+  }
+
+  decode7(op, b, imm, i8, IMM, REG, alu, shift, out, bad) {
+    const cpu = this, R = this.R;
+    const b1 = b(), hi = b1 >> 4, lo = b1 & 15;
+    if (op <= 0x73) {             // add #simm, rs, rd
+      const v = imm(op & 3);
+      return out(`add #${fmtImm(v)}, r${hi}, r${lo}`, () => { R[lo] = cpu.add(R[hi], v, 0); });
+    }
+    if (op <= 0x77) {
+      const li = op & 3;
+      if (hi <= 3) return alu(["cmp", "mul", "and", "or"][hi], IMM(imm(li)), lo);
+      if (op !== 0x75) return bad();
+      if (hi === 4) { const v = b(); return out(`mov.l #${fmtImm(v)}, r${lo}`, () => { R[lo] = v; }); }
+      if (hi === 5) { const v = b(); return alu("cmp", IMM(v), lo); }
+      if (b1 === 0x60) { const v = b(); return out(`int #${v}`, () => { cpu.interrupt(v); }); }
+      if (b1 === 0x70) { const b2 = b(); if (b2 & 0xF0) return bad(); return out(`mvtipl #${b2}`, () => { cpu.IPL = b2 & 15; }); }
+      return bad();
+    }
+    if (op <= 0x7D) {             // bset/bclr/btst #imm5, rd
+      const bit = ((op & 1) << 4) | hi, kind = (op >> 1) & 3;
+      const name = ["bset", "bclr", "btst"][kind - 0];
+      if (kind === 0) return out(`bset #${bit}, r${lo}`, () => { R[lo] |= 1 << bit; });
+      if (kind === 1) return out(`bclr #${bit}, r${lo}`, () => { R[lo] &= ~(1 << bit); });
+      return out(`btst #${bit}, r${lo}`, () => { const v = (R[lo] >>> bit) & 1; cpu.c = v; cpu.z = v ^ 1; });
+    }
+    if (op === 0x7E) {
+      switch (hi) {
+        case 0x0: return alu("not", REG(lo), lo).t ? { ...alu("not", REG(lo), lo), t: `not r${lo}` } : bad();
+        case 0x1: return { ...alu("neg", REG(lo), lo), t: `neg r${lo}` };
+        case 0x2: return { ...alu("abs", REG(lo), lo), t: `abs r${lo}` };
+        case 0x3: return out(`sat r${lo}`, () => { if (cpu.o) R[lo] = cpu.s ? 0x7FFFFFFF : -2147483648; });
+        case 0x4: return out(`rorc r${lo}`, () => { const v = R[lo] >>> 0, c = cpu.c; cpu.c = v & 1; R[lo] = cpu.zs(((v >>> 1) | (c << 31)) >>> 0) | 0; });
+        case 0x5: return out(`rolc r${lo}`, () => { const v = R[lo] >>> 0, c = cpu.c; cpu.c = v >>> 31; R[lo] = cpu.zs(((v << 1) | c) >>> 0) | 0; });
+        case 0x8: case 0x9: case 0xA: {
+          const sz = 1 << (hi & 3);
+          return out(`push${["", ".b", ".w", "", ".l"][sz]} r${lo}`, () => { const v = R[lo]; R[0] -= 4; cpu.st(R[0] >>> 0, v, sz); });
+        }
+        case 0xB: return out(`pop r${lo}`, () => { const v = cpu.pop(); R[lo] = v; });
+        case 0xC: case 0xD: { const cr = ((hi & 1) << 4) | lo; if (!CR[cr]) return bad(); return out(`pushc ${CR[cr]}`, () => { cpu.push(cr === 1 ? cpu.cur : cpu.getCR(cr)); }); }
+        case 0xE: case 0xF: { const cr = ((hi & 1) << 4) | lo; if (!CR[cr] || cr === 1) return bad(); return out(`popc ${CR[cr]}`, () => { cpu.setCR(cr, cpu.pop()); }); }
+      }
+      return bad();
+    }
+    // 0x7F
+    switch (hi) {
+      case 0x0: return out(`jmp r${lo}`, () => { cpu.pc = R[lo] >>> 0; });
+      case 0x1: return out(`jsr r${lo}`, () => { cpu.push(cpu.pc); cpu.pc = R[lo] >>> 0; });
+      case 0x4: return out(`bra.l r${lo}`, () => { cpu.pc = (cpu.cur + R[lo]) >>> 0; });
+      case 0x5: return out(`bsr.l r${lo}`, () => { cpu.push(cpu.pc); cpu.pc = (cpu.cur + R[lo]) >>> 0; });
+      case 0x8: {
+        const k = lo >> 2, sz = 1 << (lo & 3), szs = ["", ".b", ".w", "", ".l"][sz];
+        if ((lo & 3) === 3) {
+          if (k === 0) return out("scmpu", () => cpu.scmpu());
+          if (k === 1) return out("smovu", () => cpu.smov(1, true));
+          if (k === 2) return out("smovb", () => cpu.smov(-1, false));
+          return out("smovf", () => cpu.smov(1, false));
+        }
+        if (k === 0) return out(`suntil${szs}`, () => cpu.ssearch(sz, true));
+        if (k === 1) return out(`swhile${szs}`, () => cpu.ssearch(sz, false));
+        if (k === 2) return out(`sstr${szs}`, () => { while (R[3] !== 0) { cpu.st(R[1] >>> 0, R[2], sz); R[1] += sz; R[3]--; } });
+        return bad();
+      }
+      case 0x9:
+        if (lo === 4) return out("rtfi", () => { cpu.pc = cpu.bpc >>> 0; cpu.setPSW(cpu.bpsw); });
+        if (lo === 5) return out("rte", () => { const pc = cpu.pop() >>> 0, psw = cpu.pop(); cpu.pc = pc; cpu.setPSW(psw); });
+        if (lo === 6) return out("wait", () => { cpu.I = 1; cpu.waiting = true; });
+        return bad();
+      case 0xA: case 0xB: {
+        const f = FLAG[lo]; if (!f) return bad();
+        const v = hi === 0xA ? 1 : 0;
+        const set = { c: () => { cpu.c = v; }, z: () => { cpu.z = v; }, s: () => { cpu.s = v; }, o: () => { cpu.o = v; }, i: () => { if (!cpu.I && v) cpu.brk = true; cpu.I = v; }, u: () => { cpu.setPSW((cpu.getPSW() & ~(1 << 17)) | (v << 17)); } }[f];
+        return out(`${hi === 0xA ? "setpsw" : "clrpsw"} ${f}`, set);
+      }
+    }
+    return bad();
+  }
+
+  decodeF(op, pc, b, imm, i8, u16, IMM, REG, MEM, alu, alu3, shift, out, bad) {
+    const cpu = this, R = this.R, ot = RX.ot;
+    const BYTE = { sz: 1, sx: false, n: ".b" };
+    if (op <= 0xF7) {             // bset/bclr/btst #bit3, [rd].b  |  push.size mem
+      const ld = op & 3, b1 = b(), rd = b1 >> 4, lo = b1 & 15;
+      if (op >= 0xF4 && (lo & 0xC) === 0x8) {
+        const sz = 1 << (lo & 3); if ((lo & 3) === 3) return bad();
+        const src = MEM(ld, rd, { sz, sx: false, n: "" });
+        return out(`push${SZN[sz]} ${ot(src)}`, () => { const v = cpu.rd(src); R[0] -= 4; cpu.st(R[0] >>> 0, v, sz); });
+      }
+      const bit = lo & 7, dst = MEM(ld, rd, BYTE);
+      const kind = op >= 0xF4 ? 2 : (lo >> 3);
+      if (op >= 0xF4 && (lo & 8)) return bad();
+      return this.bitop(kind, IMM(bit), dst, out);
+    }
+    if (op <= 0xFB) {             // mov.size #imm, dst
+      const sd = op & 3, b1 = b(), rd = b1 >> 4, li = (b1 >> 2) & 3, szf = b1 & 3;
+      if (szf === 3) return bad();
+      const sz = 1 << szf, dst = MEM(sd, rd, { sz, sx: false, n: "" });
+      const unsigned = (li === 1 && szf === 0) || (li === 2 && szf === 1) || (li === 0 && szf === 2);
+      let v = imm(li);
+      if (unsigned) v = li === 1 ? v & 0xFF : li === 2 ? v & 0xFFFF : v;
+      return out(`mov${SZN[sz]} #${fmtImm(v | 0)}, ${ot(dst)}`, dst.k === 0 ? () => { R[rd] = v; } : () => { cpu.wr(dst, v); });
+    }
+    const b1 = b();
+    if (op === 0xFC) {
+      const b2 = b(), rs = b2 >> 4, rd = b2 & 15, sd = b1 & 3;
+      switch (b1) {
+        case 0x03: return alu("sbb", REG(rs), rd);
+        case 0x07: return alu("neg", REG(rs), rd);
+        case 0x0B: return alu("adc", REG(rs), rd);
+        case 0x0F: return alu("abs", REG(rs), rd);
+        case 0x3B: return alu("not", REG(rs), rd);
+        case 0x4B: return alu("stz", REG(rs), rd);
+        case 0x4F: return alu("stnz", REG(rs), rd);
+      }
+      const hi6 = b1 >> 2;
+      const ub = { 0x04: "max", 0x05: "min", 0x06: "emul", 0x07: "emulu", 0x08: "div", 0x09: "divu", 0x0C: "tst", 0x0D: "xor", 0x10: "xchg", 0x11: "itof", 0x15: "utof" }[hi6];
+      if (ub) return alu(ub, MEM(sd, rs, UB), rd, true);
+      const fl = { 0x20: "fsub", 0x21: "fcmp", 0x22: "fadd", 0x23: "fmul", 0x24: "fdiv", 0x25: "ftoi", 0x26: "round", 0x28: "fsqrt", 0x29: "ftou" }[hi6];
+      if (fl) return alu(fl, MEM(sd, rs, LONG), rd, true);
+      if (hi6 >= 0x18 && hi6 <= 0x1B) {       // bset/bclr/btst/bnot rs, dst  (b2 = rdst rsrc)
+        const kind = hi6 - 0x18, rdst = b2 >> 4, rsrc = b2 & 15;
+        const dst = sd === 3 ? REG(rdst) : MEM(sd, rdst, BYTE);
+        return this.bitop(kind === 3 ? 3 : kind, REG(rsrc), dst, out);
+      }
+      if ((b1 & 0xF0) === 0xD0) {             // sccond.size dst
+        const szf = (b1 >> 2) & 3; if (szf === 3) return bad();
+        const sz = 1 << szf, c = b2 & 15, rdst = b2 >> 4, dst = MEM(sd, rdst, { sz, sx: false, n: "" });
+        if (c >= 14) return bad();
+        return out(`sc${CC[c]}${SZN[sz]} ${ot(dst)}`, () => { cpu.wr(dst, cpu.cond(c) ? 1 : 0); });
+      }
+      if ((b1 & 0xE0) === 0xE0) {             // bmcnd / bnot #bit3, mem
+        const bit = (b1 >> 2) & 7, c = b2 & 15, rdst = b2 >> 4;
+        const dst = MEM(sd, rdst, BYTE);
+        if (c === 15) return this.bitop(3, IMM(bit), dst, out);
+        if (c === 14) return bad();
+        if (dst.k === 0) return out(`bm${CC[c]} #${bit}, r${rdst}`, () => { if (cpu.cond(c)) R[rdst] |= 1 << bit; else R[rdst] &= ~(1 << bit); });
+        return out(`bm${CC[c]} #${bit}, ${ot(dst, true)}`, () => {
+          const a = cpu.addr(dst), v = cpu.rd8(a);
+          cpu.wr8(a, cpu.cond(c) ? v | (1 << bit) : v & ~(1 << bit));
+        });
+      }
+      return bad();
+    }
+    if (op === 0xFD) {
+      if (b1 < 0x20) { const r = this.decodeAcc(b1, b, out, bad); if (r) return r; }
+      if ((b1 & 0xF0) === 0x20 || (b1 & 0xF8) === 0x38) {   // mov/movu with post-inc / pre-dec
+        const b2 = b(), szf = b1 & 3, p = (b1 >> 2) & 1;
+        if (szf === 3) return bad();
+        const sz = 1 << szf;
+        if ((b1 & 0xF8) === 0x20) {                         // store: b2 = rdst rsrc
+          const rdst = b2 >> 4, rsrc = b2 & 15, dst = { k: p ? 5 : 4, r: rdst, sz };
+          return out(`mov${SZN[sz]} r${rsrc}, ${ot(dst)}`, () => { cpu.wr(dst, R[rsrc]); });
+        }
+        const rsrc = b2 >> 4, rdst = b2 & 15, u = (b1 & 0xF8) === 0x38;
+        const src = { k: p ? 5 : 4, r: rsrc, sz, sx: !u };
+        return out(`${u ? "movu" : "mov"}${SZN[sz]} ${ot(src)}, r${rdst}`, () => { R[rdst] = cpu.rd(src); });
+      }
+      if ((b1 & 0xF0) === 0x60) {
+        const b2 = b(), rs = b2 >> 4, rd = b2 & 15;
+        switch (b1) {
+          case 0x60: return shift(0, null, rs, rd, `shlr r${rs}, r${rd}`);
+          case 0x61: return shift(1, null, rs, rd, `shar r${rs}, r${rd}`);
+          case 0x62: return shift(2, null, rs, rd, `shll r${rs}, r${rd}`);
+          case 0x64: return out(`rotr r${rs}, r${rd}`, () => cpu.rot(false, R[rs] & 31, rd));
+          case 0x66: return out(`rotl r${rs}, r${rd}`, () => cpu.rot(true, R[rs] & 31, rd));
+          case 0x65: return out(`revw r${rs}, r${rd}`, () => { const v = R[rs]; R[rd] = ((v >>> 8) & 0x00FF00FF) | ((v & 0x00FF00FF) << 8); });
+          case 0x67: return out(`revl r${rs}, r${rd}`, () => { const v = R[rs]; R[rd] = (v >>> 24) | ((v >>> 8) & 0xFF00) | ((v & 0xFF00) << 8) | (v << 24); });
+          case 0x68: case 0x69: { const cr = ((b1 & 1) << 4) | rd; if (!CR[cr] || cr === 1) return bad(); return out(`mvtc r${rs}, ${CR[cr]}`, () => { cpu.setCR(cr, R[rs]); }); }
+          case 0x6A: case 0x6B: { const cr = ((b1 & 1) << 4) | rs; if (!CR[cr]) return bad(); return out(`mvfc ${CR[cr]}, r${rd}`, () => { R[rd] = cpu.getCR(cr); }); }
+          case 0x6C: case 0x6D: { const s = ((b1 & 1) << 4) | rs; return out(`rotr #${s}, r${rd}`, () => cpu.rot(false, s, rd)); }
+          case 0x6E: case 0x6F: { const s = ((b1 & 1) << 4) | rs; return out(`rotl #${s}, r${rd}`, () => cpu.rot(true, s, rd)); }
+        }
+        return bad();
+      }
+      if ((b1 & 0xF3) === 0x70) {                           // fd 70/74/78/7c: op #simm, rd
+        const b2 = b(), k = b2 >> 4, rd = b2 & 15, v = imm((b1 >> 2) & 3);
+        const name = { 2: "adc", 4: "max", 5: "min", 6: "emul", 7: "emulu", 8: "div", 9: "divu", 12: "tst", 13: "xor", 14: "stz", 15: "stnz" }[k];
+        if (!name) return bad();
+        return alu(name, IMM(v), rd);
+      }
+      if (b1 === 0x72) {                                    // float #imm32, rd
+        const b2 = b(), k = b2 >> 4, rd = b2 & 15, v = imm(0);
+        const name = ["fsub", "fcmp", "fadd", "fmul", "fdiv"][k];
+        if (!name) return bad();
+        return alu(name, IMM(v), rd);
+      }
+      if ((b1 & 0xF3) === 0x73) {                           // mvtc #imm, cr
+        const b2 = b(), cr = b2 & 31, v = imm((b1 >> 2) & 3);
+        if ((b2 & 0xE0) || !CR[cr] || cr === 1) return bad();
+        return out(`mvtc #${fmtImm(v)}, ${CR[cr]}`, () => { cpu.setCR(cr, v); });
+      }
+      if (b1 >= 0x80 && b1 <= 0xDF) {                       // shlr/shar/shll #imm5, rs, rd
+        const b2 = b(), kind = (b1 >> 5) - 4, s = b1 & 31, rs = b2 >> 4, rd = b2 & 15;
+        return shift(kind, s, rs, rd, `${["shlr", "shar", "shll"][kind]} #${s}, r${rs}, r${rd}`);
+      }
+      if (b1 >= 0xE0) {                                     // bmcnd / bnot #imm5, rd
+        const b2 = b(), bit = b1 & 31, c = b2 >> 4, rd = b2 & 15;
+        if (c === 15) return this.bitop(3, IMM(bit), REG(rd), out);
+        if (c === 14) return bad();
+        return out(`bm${CC[c]} #${bit}, r${rd}`, () => { if (cpu.cond(c)) R[rd] |= 1 << bit; else R[rd] &= ~(1 << bit); });
+      }
+      return bad();
+    }
+    if (op === 0xFE) {
+      const b2 = b(), szf = (b1 >> 4) & 3, kind = b1 >> 6, ri = b1 & 15, rb = b2 >> 4, r = b2 & 15;
+      if (kind === 3) {
+        if (szf > 1) return bad();
+        const sz = 1 << szf, src = { k: 3, ri, rb, sz, sx: false };
+        return out(`movu${SZN[sz]} ${ot(src)}, r${r}`, () => { R[r] = cpu.rd(src); });
+      }
+      if (szf === 3 || kind === 2) return bad();
+      const sz = 1 << szf, o = { k: 3, ri, rb, sz, sx: true };
+      if (kind === 0) return out(`mov${SZN[sz]} r${r}, ${ot(o)}`, () => { cpu.wr(o, R[r]); });
+      return out(`mov${SZN[sz]} ${ot(o)}, r${r}`, () => { R[r] = cpu.rd(o); });
+    }
+    // 0xFF: 3-operand
+    const b2 = b(), k = b1 >> 4, rd = b1 & 15, ra = b2 >> 4, rb = b2 & 15;
+    const name = { 0: "sub", 2: "add", 3: "mul", 4: "and", 5: "or", 6: "xor", 8: "fsub", 10: "fadd", 11: "fmul" }[k];
+    if (!name) return bad();
+    return alu3(name, ra, rb, rd);
+  }
+
+  // DSP accumulator instructions (RXv2): A0/A1 are 72-bit; kept as signed BigInt, wrapped to 72 bits.
+  decodeAcc(b1, b, out, bad) {
+    const cpu = this, R = this.R, W72 = (v) => BigInt.asIntN(72, v);
+    const b2 = b(), a = b2 >> 7, an = "a" + a;
+    if (b1 === 0x17) {                        // mvtachi / mvtaclo / mvtacgu rs, A
+      const k = (b2 >> 4) & 7, rs = b2 & 15;
+      if (k === 0) return out(`mvtachi r${rs}, ${an}`, () => { const v = cpu.acc[a]; cpu.acc[a] = W72((BigInt(R[rs] | 0) << 32n) | (v & 0xFFFFFFFFn)); });
+      if (k === 1) return out(`mvtaclo r${rs}, ${an}`, () => { const v = cpu.acc[a]; cpu.acc[a] = W72((v & ~0xFFFFFFFFn) | BigInt(R[rs] >>> 0)); });
+      if (k === 3) return out(`mvtacgu r${rs}, ${an}`, () => { const v = cpu.acc[a]; cpu.acc[a] = W72((BigInt(R[rs] & 0xFF) << 64n) | (v & 0xFFFFFFFFFFFFFFFFn)); });
+      return null;
+    }
+    if (b1 === 0x1E || b1 === 0x1F) {         // mvfachi / mvfacmi / mvfaclo / mvfacgu #imm, A, rd
+      const m = (b2 >> 6) & 1, k = (b2 >> 4) & 3, rd = b2 & 15, sh = ((((b1 & 1) << 1) | m) + 2) & 3;
+      const name = ["mvfachi", "mvfaclo", "mvfacmi", "mvfacgu"][k], pos = [32n, 0n, 16n, 64n][k];
+      return out(`${name} #${sh}, ${an}, r${rd}`, () => {
+        const v = cpu.acc[a] << BigInt(sh);
+        R[rd] = k === 3 ? Number(BigInt.asIntN(8, v >> 64n)) : Number(BigInt.asIntN(32, v >> pos));
+      });
+    }
+    if ((b1 === 0x18 || b1 === 0x19) && (b2 & 0x2F) === 0) {   // racw / racl / rdacw / rdacl #imm, A
+      const i = ((b2 >> 4) & 1) + 1, rd = (b2 >> 6) & 1, name = (rd ? "rd" : "r") + (b1 === 0x18 ? "acw" : "acl");
+      return out(`${name} #${i}, ${an}`, () => {
+        let v = cpu.acc[a] << BigInt(i);
+        if (!rd) v += 0x80000000n;
+        const max = b1 === 0x18 ? 0x7FFF00000000n : 0x7FFFFFFF00000000n, min = b1 === 0x18 ? -0x800000000000n : -0x8000000000000000n;
+        v = v > max ? max : v < min ? min : v & ~0xFFFFFFFFn;
+        cpu.acc[a] = W72(v);
+      });
+    }
+    if (b1 <= 0x07 || (b1 >= 0x40 && b1 <= 0x47)) {         // mulhi/mullo/machi/maclo/emula/emaca... rs, rs2, A
+      const k = b1 & 0x47, ra = (b2 >> 4) & 15, rb = b2 & 15;
+      const hi = (v) => BigInt(v >> 16), lo = (v) => BigInt(sx16(v));
+      const ops = {
+        0x00: ["mulhi", (x, y) => (hi(x) * hi(y)) << 16n, false], 0x01: ["mullo", (x, y) => (lo(x) * lo(y)) << 16n, false],
+        0x02: ["mullh", (x, y) => (lo(x) * hi(y)) << 16n, false], 0x03: ["emula", (x, y) => BigInt(x) * BigInt(y), false],
+        0x04: ["machi", (x, y) => (hi(x) * hi(y)) << 16n, true], 0x05: ["maclo", (x, y) => (lo(x) * lo(y)) << 16n, true],
+        0x06: ["maclh", (x, y) => (lo(x) * hi(y)) << 16n, true], 0x07: ["emaca", (x, y) => BigInt(x) * BigInt(y), true],
+      };
+      const o = ops[k & 7]; if (!o || (b1 & 0x40)) return null;
+      const accA = (b1 >> 3) & 1, aname = "a" + accA;
+      return out(`${o[0]} r${ra}, r${rb}, ${aname}`, () => { const p = o[1](R[ra] | 0, R[rb] | 0); cpu.acc[accA] = W72(o[2] ? cpu.acc[accA] + p : p); });
+    }
+    return null;
+  }
+
+  // bit operations: kind 0 bset, 1 bclr, 2 btst, 3 bnot. bitSrc imm or reg; dst reg (32-bit) or mem (.b)
+  bitop(kind, bitSrc, dst, out) {
+    const cpu = this, R = this.R, name = ["bset", "bclr", "btst", "bnot"][kind];
+    const t = `${name} ${RX.ot(bitSrc)}, ${RX.ot(dst, true)}`;
+    const mask = dst.k === 0 ? 31 : 7;
+    const bitOf = bitSrc.k === 1 ? () => bitSrc.v & mask : () => R[bitSrc.r] & mask;
+    if (dst.k === 0) {
+      const r = dst.r;
+      if (kind === 0) return out(t, () => { R[r] |= 1 << bitOf(); });
+      if (kind === 1) return out(t, () => { R[r] &= ~(1 << bitOf()); });
+      if (kind === 2) return out(t, () => { const v = (R[r] >>> bitOf()) & 1; cpu.c = v; cpu.z = v ^ 1; });
+      return out(t, () => { R[r] ^= 1 << bitOf(); });
+    }
+    return out(t, () => {
+      const a = cpu.addr(dst), v = cpu.rd8(a), bit = bitOf();
+      if (kind === 2) { const x = (v >> bit) & 1; cpu.c = x; cpu.z = x ^ 1; return; }
+      cpu.wr8(a, kind === 0 ? v | (1 << bit) : kind === 1 ? v & ~(1 << bit) : v ^ (1 << bit));
+    });
+  }
+  rot(left, nsh, rd) {
+    const v = this.R[rd] >>> 0;
+    const res = nsh === 0 ? v : left ? ((v << nsh) | (v >>> (32 - nsh))) >>> 0 : ((v >>> nsh) | (v << (32 - nsh))) >>> 0;
+    this.c = left ? res & 1 : res >>> 31;
+    this.R[rd] = this.zs(res) | 0;
+  }
+  // string instructions (R1 dest, R2 src/value, R3 count)
+  smov(dir, untilZero) {
+    const R = this.R;
+    while (R[3] !== 0) {
+      const v = this.rd8(R[2] >>> 0); this.wr8(R[1] >>> 0, v);
+      R[1] += dir; R[2] += dir; R[3]--;
+      if (untilZero && v === 0) break;
+    }
+  }
+  scmpu() {
+    const R = this.R;
+    while (R[3] !== 0) {
+      const a = this.rd8(R[1] >>> 0), b = this.rd8(R[2] >>> 0);
+      R[1]++; R[2]++; R[3]--;
+      this.z = a === b ? 1 : 0; this.c = a >= b ? 1 : 0;
+      if (a !== b || a === 0) break;
+    }
+  }
+  ssearch(sz, until) {
+    const R = this.R;
+    while (R[3] !== 0) {
+      const v = this.ld(R[1] >>> 0, sz, false);
+      R[1] += sz; R[3]--;
+      this.sub(v, R[2]);
+      if (until ? v === (R[2] >>> 0) : v !== (R[2] >>> 0)) break;
+    }
+  }
+}
+
+// ---- mainboard.js ----
+// FT-710 MAIN board model: RX651 CPU (rx.js) plus just enough of its peripherals to boot the
+// MAIN firmware. Probe stage: unknown registers behave like RAM, every polling loop that never
+// ends is reported (pc, address, value), and models are added as the firmware asks for them.
+
+const h = (v) => (v >>> 0).toString(16);
+const TPU_TGIA_SRC = [15, 20, 24, 28, 33, 37];
+
+class MainBoard {
+  constructor(image) {
+    const cpu = this.cpu = new RX(image);
+    this.io = new Uint8Array(0x80000);          // 0x00080000-0x000FFFFF
+    this.io7 = new Uint8Array(0x10000);         // 0x007F0000-0x007FFFFF
+    this.rhook = new Map();                     // addr -> (addr) => byte
+    this.whook = new Map();                     // addr -> (addr, byte) => void (after the store)
+    this.log = [];
+    this.polls = [];
+    this.pollCount = new Map();
+    this.ioReads = new Map();
+    this.irqCount = {};
+    cpu.ioRead = (a, sz) => this.ioRead(a, sz);
+    cpu.ioWrite = (a, sz, v) => this.ioWrite(a, sz, v);
+    this.pclkPerInsn = 0.6;                     // PCLKB 60 MHz, ~100 M instructions/s at ICLK 120 MHz
+    this.insnsPerSec = 100e6;                   // emulated speed: ICLK 120 MHz at ~1.2 cycles per instruction
+    this.setupSystem(); this.setupICU(); this.setupTPU(); this.setupSCI(); this.setupADC(); this.setupPorts();
+  }
+
+  slot(a) { return a >= 0x7F0000 ? [this.io7, a - 0x7F0000] : [this.io, a - 0x80000]; }
+  peek(a) { const [m, o] = this.slot(a); return m[o]; }
+  poke(a, v) { const [m, o] = this.slot(a); m[o] = v; }
+
+  ioRead(a, sz) {
+    let v = 0;
+    for (let i = 0; i < sz; i++) {
+      const ai = a + i, hk = this.rhook.get(ai);
+      v |= (hk ? hk(ai) : this.peek(ai)) << (8 * i);
+    }
+    if (this.trackPolls) {
+      const k = this.cpu.cur * 8192 + (a & 0x1FFF), c = (this.pollCount.get(k) || 0) + 1;
+      this.pollCount.set(k, c);
+      if (c === 20000) this.polls.push(`poll at PC ${h(this.cpu.cur)}: ${h(a)}/${sz} = ${h(v)} (insn ${this.cpu.executed})`);
+      const rk = h(a); this.ioReads.set(rk, (this.ioReads.get(rk) || 0) + 1);
+    }
+    return v;
+  }
+  ioWrite(a, sz, v) {
+    for (let i = 0; i < sz; i++) {
+      const ai = a + i, b = (v >> (8 * i)) & 0xFF;
+      this.poke(ai, b);
+      const hk = this.whook.get(ai);
+      if (hk) hk(ai, b);
+    }
+    // a write to the interrupt controller or a serial port can make an interrupt due at once
+    // (the SCI driver enables TXI right after setting SCR.TIE and expects it before it returns)
+    if ((a >= 0x87000 && a < 0x88000) || (a >= 0x8A000 && a < 0x8A100)) this.cpu.brk = true;
+    if (this.logWrites && this.log.length < 2000) this.log.push(`${h(this.cpu.cur)}: ${h(a)}/${sz} = ${h(v)}`);
+  }
+
+  // ---------------- SYSTEM (clock generator) ----------------
+  setupSystem() {
+    // reset values: main osc stopped, PLL stopped, HOCO stopped, sub-osc running
+    this.poke(0x80032, 1); this.poke(0x8002A, 1); this.poke(0x80036, 1); this.poke(0x80033, 0);
+    // OSCOVFSR follows the oscillator control registers: bit set = that oscillator is running and stable
+    this.rhook.set(0x8003C, () =>
+      ((this.peek(0x80032) & 1) ^ 1) | (((this.peek(0x80033) & 1) ^ 1) << 1) | (((this.peek(0x8002A) & 1) ^ 1) << 2) |
+      (((this.peek(0x80036) & 1) ^ 1) << 3) | (1 << 4));
+  }
+
+  // ---------------- ICU (interrupt controller) ----------------
+  // IR 0x87000+v, IER 0x87200+(v>>3), IPR 0x87300+n, SWINTR 0x872E0 / SWINT2R 0x872E1,
+  // software-configurable vectors 128-255: SLIBXRn at 0x87700+n holds the source number.
+  ipr(v) { return this.peek(0x87300 + (v === 16 ? 0 : (v === 26 || v === 27) ? 3 : v)) & 15; }
+  raise(v) { this.poke(0x87000 + v, 1); }
+  raiseSource(src) {                    // peripheral source number -> every vector >= 128 that selects it
+    for (let v = 128; v < 256; v++) if (this.peek(0x87700 + v) === src) this.raise(v);
+  }
+  pendingIrq() {
+    const cpu = this.cpu;
+    if (!cpu.I) return -1;
+    let best = -1, bp = cpu.IPL;
+    for (let v = 16; v < 256; v++) {
+      if (!(this.io[0x7000 + v] & 1)) continue;
+      if (!((this.io[0x7200 + (v >> 3)] >> (v & 7)) & 1)) continue;
+      const p = this.ipr(v);
+      if (p > bp) { bp = p; best = v; }
+    }
+    return best;
+  }
+  setupICU() {
+    this.whook.set(0x872E0, (a, b) => { if (b & 1) this.raise(27); this.poke(a, 0); });
+    this.whook.set(0x872E1, (a, b) => { if (b & 1) this.raise(26); this.poke(a, 0); });
+  }
+
+  // ---------------- TPU (16-bit timer pulse unit, channels 0-5) ----------------
+  // Only what the firmware uses: counter cleared by TGRA compare, TGIA interrupt. Interrupt source
+  // numbers for software-configurable interrupt B: TGIA0 = 15, then +5, +4, +4, +5, +4 per channel.
+  setupTPU() {
+    this.tpuAcc = new Float64Array(6);
+  }
+  tickTPU(insns) {
+    const tstr = this.peek(0x88100), pclk = insns * this.pclkPerInsn;
+    for (let ch = 0; ch < 6; ch++) {
+      if (!((tstr >> ch) & 1)) continue;
+      const base = 0x88110 + 0x10 * ch, tcr = this.peek(base), tier = this.peek(base + 4);
+      const tgra = this.peek(base + 8) | (this.peek(base + 9) << 8);
+      const ps = (ch === 3 || ch === 4 ? [1, 4, 16, 64, 0, 1024, 256, 4096] : ch === 0 ? [1, 4, 16, 64, 0, 0, 0, 0] : [1, 4, 16, 64, 0, 0, 256, 1024])[tcr & 7] || 1;
+      if ((tcr >> 5) !== 1) continue;                 // only "cleared by TGRA compare" is modelled
+      const period = (tgra + 1) * ps;
+      this.tpuAcc[ch] += pclk;
+      if (this.tpuAcc[ch] >= period) {
+        this.tpuAcc[ch] %= period;
+        this.poke(base + 5, this.peek(base + 5) | 1);   // TSR.TGFA
+        if (tier & 1) this.raiseSource(TPU_TGIA_SRC[ch]);
+      }
+    }
+  }
+
+  // ---------------- SCI0-6 (asynchronous mode only) ----------------
+  // RX SCIs have no TDRE/RDRF flags: the driver works from the RXI/TXI interrupts and the TEI group
+  // interrupt (GRPBL0 bit 2*ch, vector 110). Bytes are paced at the configured baud rate.
+  setupSCI() {
+    this.sci = [];
+    for (let ch = 0; ch < 7; ch++) {
+      const base = 0x8A000 + 0x20 * ch, port = { ch, base, rx: [], rxHead: 0, rxWait: 0, txBusy: 0, txPending: false, txIdle: true, out: [] };
+      port.rxi = ch < 3 ? 58 + 2 * ch : 80 + 2 * (ch - 3); port.txi = port.rxi + 1;
+      this.sci.push(port);
+      this.whook.set(base + 3, (a, b) => {       // TDR
+        port.out.push(b); if (this.onTx) this.onTx(ch, b);
+        port.txBusy = this.byteInsns(port); port.txIdle = false; port.txPending = true;
+      });
+      // SSR: bits 7-6 read as 1, TEND (bit 2) = transmitter idle, error flags as written
+      this.rhook.set(base + 4, () => 0xC0 | (this.peek(base + 4) & 0x3B) | (port.txIdle && !port.txBusy ? 4 : 0));
+      this.whook.set(base + 2, (a, b) => {       // SCR: TIE+TE with an idle transmitter asks for data at once
+        if ((b & 0xA0) === 0xA0 && port.txIdle && !port.txBusy) this.raise(port.txi);
+      });
+    }
+    // GRPBL0: TEI (bit 2ch) is a level: TEIE set and the transmitter idle
+    this.rhook.set(0x87630, () => { let v = 0; for (const p of this.sci) if (p.ch < 4 && this.teiLevel(p)) v |= 1 << (2 * p.ch); return v & 0xFF; });
+    this.rhook.set(0x87631, () => { let v = 0; for (const p of this.sci) if (p.ch >= 4 && this.teiLevel(p)) v |= 1 << (2 * (p.ch - 4)); return v & 0xFF; });
+  }
+  teiLevel(p) { const scr = this.peek(p.base + 2); return (scr & 0x24) === 0x24 && p.txIdle && !p.txBusy; }
+  baud(p) {
+    const smr = this.peek(p.base), brr = this.peek(p.base + 1), semr = this.peek(p.base + 7), n = smr & 3;
+    let b = this.pclkPerInsn * this.insnsPerSec / (64 * Math.pow(2, 2 * n - 1) * (brr + 1));
+    if (semr & 0x10) b *= 2; if (semr & 0x40) b *= 2;
+    return b;
+  }
+  byteInsns(p) { const smr = this.peek(p.base); return Math.max(50, Math.round(this.insnsPerSec * (10 + ((smr >> 3) & 1) + ((smr >> 5) & 1)) / this.baud(p))); }
+  sciSend(ch, bytes) { const p = this.sci[ch]; for (const b of bytes) p.rx.push(b); }
+  tickSCI(insns) {
+    for (const p of this.sci) {
+      const scr = this.peek(p.base + 2);
+      // receive: one byte per byte time, only after the previous one was taken (no overruns)
+      if (p.rxWait > 0) p.rxWait -= insns;
+      if (p.rxHead < p.rx.length && (scr & 0x50) === 0x50 && p.rxWait <= 0 && !(this.io[0x7000 + p.rxi] & 1)) {
+        this.poke(p.base + 5, p.rx[p.rxHead++]);
+        if (p.rxHead > 4096) { p.rx = p.rx.slice(p.rxHead); p.rxHead = 0; }
+        this.raise(p.rxi); p.rxWait = this.byteInsns(p);
+      }
+      // transmit
+      if (p.txBusy > 0) {
+        p.txBusy -= insns;
+        if (p.txBusy <= 0) {
+          p.txBusy = 0; p.txPending = false; p.txIdle = true;
+          if ((scr & 0xA0) === 0xA0) this.raise(p.txi);
+        }
+      }
+    }
+    // group BL0 (vector 110) follows its enabled status bits
+    const grp = (this.ioRead(0x87630, 1) | (this.ioRead(0x87631, 1) << 8)) & (this.peek(0x87670) | (this.peek(0x87671) << 8));
+    if (grp) this.raise(110);
+  }
+
+  // ---------------- I/O ports (inputs) ----------------
+  // PIDR (0x8C040+n) reads 0 unless a bit is listed here. These lines are active low with pull-ups, so they
+  // read 1 when nothing is connected: P15 = a TX request input (FUN_fffb7f6f: 0 = TX, request source 2),
+  // P20 = straight key, PC5/PC6 = paddles (keyer, FUN_fffb7f6f). With P15 at 0 MAIN thinks TX is being
+  // requested and its key filter (FUN_fffb44f7, 0x20b3d = 2) drops most screen buttons, e.g. the settings lists.
+  setupPorts() {
+    this.portIdle = { 0x8C041: 0x20, 0x8C042: 0x01, 0x8C04C: 0x60 };
+    for (const [a, m] of Object.entries(this.portIdle)) this.rhook.set(+a, (ai) => this.peek(ai) | this.portIdle[ai]);
+  }
+
+  // ---------------- S12AD0/1 (12-bit A/D converters) ----------------
+  // Single scan: writing ADCSR.ADST (bit 15) starts it; after a few microseconds ADST clears, the
+  // data registers (base+0x20.., 16-bit) hold adcValue(unit, channel) and the scan-end interrupt
+  // fires. The firmware enables vectors 186 (unit 0) and 189 (unit 1) for it.
+  setupADC() {
+    this.adc = [{ base: 0x89000, vec: 186, busy: 0 }, { base: 0x89100, vec: 189, busy: 0 }];
+    this.adcValue = () => 0x800;
+    for (const u of this.adc) this.whook.set(u.base + 1, (a, b) => { if (b & 0x80) u.busy = 300; });
+  }
+  tickADC(insns) {
+    this.adc.forEach((u, i) => {
+      if (u.busy <= 0) return;
+      u.busy -= insns;
+      if (u.busy > 0) return;
+      u.busy = 0;
+      for (let c = 0; c < 21; c++) { const v = this.adcValue(i, c) & 0xFFF; this.poke(u.base + 0x20 + 2 * c, v & 0xFF); this.poke(u.base + 0x21 + 2 * c, v >> 8); }
+      this.poke(u.base + 1, this.peek(u.base + 1) & 0x7F);
+      this.raise(u.vec);
+    });
+  }
+
+  reset() {
+    const cpu = this.cpu;
+    cpu.setPSW(0);
+    cpu.pc = cpu.rd32(0xFFFFFFFC) >>> 0;
+  }
+
+  run(insns, slice = 1000) {
+    const cpu = this.cpu;
+    const end = cpu.executed + insns;
+    while (cpu.executed < end && !cpu.stopReason) {
+      const n0 = cpu.executed;
+      if (!cpu.waiting) { cpu.brk = false; cpu.run(Math.min(slice, end - cpu.executed)); cpu.brk = false; }
+      const ran = cpu.waiting ? slice : cpu.executed - n0;
+      if (cpu.waiting) cpu.executed += slice;          // WAIT: let time pass until an interrupt
+      this.tickTPU(ran); this.tickSCI(ran); this.tickADC(ran);
+      const v = this.pendingIrq();
+      if (v >= 0) { this.poke(0x87000 + v, 0); this.irqCount[v] = (this.irqCount[v] || 0) + 1; cpu.interrupt(v, this.ipr(v)); }
+      if (this.onSlice) this.onSlice(this);
+    }
+    return cpu.stopReason || this.stopReason;
+  }
+}
+
+// ---- dsp.js ----
+// Fake SDR / IF-DSP boards on MAIN's SCI4/SCI5: ASCII commands ending in CR (see probe/README.md).
+// "r" + 4 hex reg + 2 hex sum  -> "r" + 4 hex value + 2 hex sum (sum of the first 5 bytes)
+// "w" + reg + value + sum, "i ..." -> 0x06 (ACK)
+// Reg 0 = version, reg 1 bit 0 = ready. There is no receiver behind it: no audio, S-meter or real scope.
+const DSP_REGS = { 4: { 0: 0x0101, 1: 1 }, 5: { 0: 0x0104, 1: 1 } };
+function attachDSP(m, regs = DSP_REGS, log = []) {
+  const line = { 4: [], 5: [] };
+  const hx = (v, n) => v.toString(16).toUpperCase().padStart(n, "0");
+  const bytes = (s) => Array.from(s, c => c.charCodeAt(0));
+  const prev = m.onTx;
+  m.onTx = (ch, b) => {
+    if (prev) prev(ch, b);
+    if (ch !== 4 && ch !== 5) return;
+    if (b !== 0x0d) { line[ch].push(b); return; }
+    const s = String.fromCharCode(...line[ch]); line[ch] = [];
+    let reply;
+    if (s[0] === "r") {
+      const reg = parseInt(s.slice(1, 5), 16), v = (regs[ch]?.[reg]) ?? 0;
+      const body = "r" + hx(v, 4); let sum = 0; for (const c of body) sum += c.charCodeAt(0);
+      reply = bytes(body + hx(sum & 255, 2));
+    } else reply = [6];
+    if (log.length < 300) log.push(`${(m.cpu.executed / 1e5).toFixed(1)}ms SCI${ch} "${s}" -> ${reply.length > 1 ? String.fromCharCode(...reply) : "ACK"}`);
+    m.sciSend(ch, reply);
+  };
+  return log;
+}
+
+// ---- rf.js ----
+// Made-up band activity for the 3DSS scope. Nothing here comes from the radio: the receiver boards are not
+// emulated, so this invents stations at fixed frequencies (the same every run) and draws the spectrum the
+// DISPLAY expects on its scope DMA channel (ch5, see display.js and probe/README.md).
+//
+// Scope data, found by feeding markers (probe/README.md, "Scope data"): 1700 bytes per transfer, of which the
+// first 850 are drawn; one byte per point, lower = stronger (255 = nothing). Point b is at screen x ~ b - 25, so the centre
+// frequency is at point ~424 and the 1 kHz span is ~790 points wide. The span is index 0-9 (1 kHz ... 1 MHz)
+// in byte 0x10 of MAIN's 0x20/0x24 status block; VFO-A is BCD at 0x30.
+
+const RF_SPANS = [1e3, 2e3, 5e3, 10e3, 20e3, 50e3, 100e3, 200e3, 500e3, 1e6];
+const RF_POINTS = 850, RF_CENTRE = 424, RF_WIDTH = 790;
+// What the DISPLAY draws depends on the scope level MAIN sets: with the stand-in values from ~180 (bottom of the
+// scope) to ~100 (top), with MAIN's power-on settings ~182 to ~125. The noise floor sits at the bottom edge so
+// that noise peaks just show, and the height is ~47 dB: floor and perDb below, set per mode by the worker.
+
+// deterministic hash of an integer and a salt -> [0, 1)
+function rfHash(i, salt) {
+  let h = Math.imul((i | 0) ^ Math.imul(salt, 0x9E3779B1), 0x85EBCA6B) ^ Math.floor(i / 4294967296);
+  h ^= h >>> 13; h = Math.imul(h, 0xC2B2AE35); h ^= h >>> 16; h = Math.imul(h, 0x27D4EB2F); h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+
+// [low Hz, high Hz, CW segment end, SSB segment start] (roughly the IARU region 1 band plans; digital modes between)
+const RF_HAM = [[1.81e6, 2.0e6, 1.838e6, 1.843e6], [3.5e6, 3.8e6, 3.57e6, 3.6e6], [5.3515e6, 5.3665e6, 5.354e6, 5.36e6],
+  [7.0e6, 7.2e6, 7.04e6, 7.08e6], [10.1e6, 10.15e6, 10.13e6, 10.15e6], [14.0e6, 14.35e6, 14.07e6, 14.11e6],
+  [18.068e6, 18.168e6, 18.095e6, 18.111e6], [21.0e6, 21.45e6, 21.07e6, 21.155e6], [24.89e6, 24.99e6, 24.915e6, 24.94e6],
+  [28.0e6, 29.7e6, 28.07e6, 28.3e6], [50.0e6, 52.0e6, 50.1e6, 50.12e6]];
+const RF_FT8 = [1.84e6, 3.573e6, 5.357e6, 7.074e6, 10.136e6, 14.074e6, 18.1e6, 21.074e6, 24.915e6, 28.074e6, 50.313e6];
+const RF_FT4 = [3.575e6, 7.0475e6, 10.14e6, 14.08e6, 18.104e6, 21.14e6, 24.919e6, 28.18e6];
+// AM broadcast: [low, high, channel spacing]
+const RF_BC = [[0.531e6, 1.602e6, 9e3], [2.3e6, 2.495e6, 5e3], [3.2e6, 3.4e6, 5e3], [3.9e6, 4.0e6, 5e3], [4.75e6, 5.06e6, 5e3],
+  [5.9e6, 6.2e6, 5e3], [7.2e6, 7.45e6, 5e3], [9.4e6, 9.9e6, 5e3], [11.6e6, 12.1e6, 5e3], [13.57e6, 13.87e6, 5e3],
+  [15.1e6, 15.8e6, 5e3], [17.48e6, 17.9e6, 5e3], [21.45e6, 21.85e6, 5e3], [25.67e6, 26.1e6, 5e3]];
+const RF_TIME = [2.5e6, 5e6, 10e6, 15e6, 20e6, 25e6];                 // time-signal carriers
+const RF_BEACON = [14.1e6, 18.11e6, 21.15e6, 24.93e6, 28.2e6];         // CW beacons
+
+class RfScene {
+  constructor(floor = 184, perDb = 1.7) {
+    this.centre = 14074000; this.span = 1e3; this.on = true; this.now = () => 0; this.floor = floor; this.perDb = perDb;
+  }
+  // MAIN's 151-byte status block (frame 0x20, or the start of 0x24)
+  fromBlock(p) {
+    let f = 0;
+    for (let i = 0; i < 5; i++) f = f * 100 + (p[0x30 + i] >> 4) * 10 + (p[0x30 + i] & 15);
+    if (f > 0) this.centre = f;
+    this.span = RF_SPANS[Math.min(p[0x10], RF_SPANS.length - 1)];
+  }
+
+  // every station that can show between lo and hi Hz at time t (seconds)
+  stations(lo, hi, t) {
+    const out = [], add = (s) => { if (s.f + s.bw > lo && s.f - s.bw < hi) out.push(s); };
+    const grid = (a, b, g, salt, make) => {
+      const k0 = Math.ceil(Math.max(a, lo - 6e3) / g), k1 = Math.floor(Math.min(b, hi + 6e3) / g);
+      if (k1 - k0 > 4000) return;                                    // too many to matter at this span
+      for (let k = k0; k <= k1; k++) make(k, k * g, salt);
+    };
+    for (const [a, b, cwEnd, ssb] of RF_HAM) {
+      if (b < lo - 6e3 || a > hi + 6e3) continue;
+      const lsb = a < 10e6;
+      grid(a, cwEnd, 700, 11, (k, f, s) => {
+        if (rfHash(k, s) > 0.3) return;
+        const keyed = rfHash(k, s + 1) < 0.85;
+        add({ kind: "cw", f: f + (rfHash(k, s + 2) - 0.5) * 500, bw: 60, db: 6 + 34 * rfHash(k, s + 3) ** 2,
+          wpm: 16 + 14 * rfHash(k, s + 4), keyed, id: k, fade: 4 + 10 * rfHash(k, s + 5) });
+      });
+      grid(ssb, b - 3e3, 3000, 23, (k, f, s) => {
+        if (rfHash(k, s) > 0.45) return;
+        add({ kind: lsb ? "lsb" : "usb", f: f + Math.round(rfHash(k, s + 2) * 5) * 100, bw: 2800,
+          db: 8 + 36 * rfHash(k, s + 3) ** 2, id: k, fade: 5 + 12 * rfHash(k, s + 5), turn: 20 + 40 * rfHash(k, s + 6) });
+      });
+    }
+    for (const f of RF_FT8) add({ kind: "ft8", f, bw: 3200, db: 0, id: Math.round(f / 1e3) });
+    for (const f of RF_FT4) add({ kind: "ft4", f, bw: 3200, db: 0, id: Math.round(f / 1e3) + 1 });
+    for (const f of RF_BEACON) add({ kind: "cw", f, bw: 60, db: 18, wpm: 22, keyed: true, id: Math.round(f / 1e3), fade: 9 });
+    for (const f of RF_TIME) add({ kind: "am", f, bw: 5e3, db: 30 + 10 * rfHash(f, 5), id: f, fade: 20, audio: 1.5e3 });
+    for (const [a, b, g] of RF_BC) grid(a, b, g, 37, (k, f, s) => {
+      if (rfHash(k, s) > 0.45) return;
+      add({ kind: "am", f, bw: g, db: 20 + 30 * rfHash(k, s + 3), id: k, fade: 8 + 20 * rfHash(k, s + 5), audio: g * 0.45 });
+    });
+    // CB channels (26.965-27.405 MHz, AM/FM) and a few utility carriers everywhere else
+    grid(26.965e6, 27.405e6, 10e3, 41, (k, f, s) => {
+      if (rfHash(k, s) > 0.25) return;
+      add({ kind: rfHash(k, s + 1) < 0.5 ? "am" : "fm", f, bw: 8e3, db: 10 + 25 * rfHash(k, s + 3), id: k, fade: 6, audio: 3e3, turn: 15 });
+    });
+    grid(0.1e6, 75e6, 25e3, 53, (k, f, s) => {
+      if (rfHash(k, s) > 0.04) return;
+      add({ kind: "car", f: f + (rfHash(k, s + 1) - 0.5) * 20e3, bw: 60, db: 8 + 25 * rfHash(k, s + 3), id: k, fade: 15 });
+    });
+    return out;
+  }
+
+  // one scope transfer of n bytes
+  frame(n) {
+    const d = new Uint8Array(n);
+    if (!this.on) return d.fill(255);
+    const t = this.now() / 1000, span = this.span, hzPer = span / RF_WIDTH;
+    const f0 = this.centre - RF_CENTRE * hzPer, lo = f0, hi = f0 + RF_POINTS * hzPer;
+    const p = new Float32Array(RF_POINTS);
+    for (let b = 0; b < RF_POINTS; b++) p[b] = -Math.log(1 - Math.random() * 0.999);   // noise: exponential power, mean 1
+    const sigma = (bw) => Math.max(bw / 2.5, hzPer * 0.7);
+    const peak = (f, bw, lin) => {                                    // one narrow line, Gaussian in frequency
+      const s = sigma(bw), b0 = Math.floor((f - 4 * s - f0) / hzPer), b1 = Math.ceil((f + 4 * s - f0) / hzPer);
+      for (let b = Math.max(0, b0); b <= Math.min(RF_POINTS - 1, b1); b++) {
+        const x = (f0 + b * hzPer - f) / s; p[b] += lin * Math.exp(-0.5 * x * x);
+      }
+    };
+    const band = (a, z, lin, rough, seed, soft = 80) => {             // a flat-ish block from a to z Hz, edges soft Hz wide
+      const b0 = Math.floor((a - f0) / hzPer), b1 = Math.ceil((z - f0) / hzPer), edge = Math.max(hzPer, soft);
+      for (let b = Math.max(0, b0 - 3); b <= Math.min(RF_POINTS - 1, b1 + 3); b++) {
+        const f = f0 + b * hzPer, inside = Math.min(f - a, z - f);
+        let g = inside >= 0 ? 1 : Math.exp(-0.5 * (inside / edge) ** 2);
+        if (rough) g *= 0.25 + 1.5 * rfHash(b + Math.floor(t * 8) * 977, seed);   // voice: speckled, changes ~8x/s
+        p[b] += lin * g;
+      }
+    };
+    const dbLin = (db) => 10 ** (db / 10);
+    for (const s of this.stations(lo, hi, t)) {
+      const fade = s.fade ? 4 * Math.sin(2 * Math.PI * t / s.fade + s.id) + 2 * Math.sin(2 * Math.PI * t / (s.fade * 0.37) + 2 * s.id) : 0;
+      const lin = dbLin(s.db + fade);
+      if (s.kind === "cw" || s.kind === "car") {
+        if (s.kind === "cw" && s.keyed) {                             // random keying at the station's speed
+          const dit = 1.2 / s.wpm, slot = Math.floor(t / dit), word = Math.floor(t / (dit * 60));
+          if (rfHash(word, s.id) < 0.25 || rfHash(slot, s.id ^ 0x55) < 0.4) continue;
+        }
+        peak(s.f, s.bw, lin);
+      } else if (s.kind === "lsb" || s.kind === "usb") {
+        const turn = Math.floor(t / s.turn);                          // takes turns in a QSO: sometimes silent
+        if (rfHash(turn, s.id) < 0.35) continue;
+        const syll = rfHash(Math.floor(t * 5), s.id + 7);              // syllables
+        if (syll < 0.2) continue;
+        const l = lin * (0.4 + syll);
+        if (s.kind === "usb") { band(s.f + 300, s.f + 1200, l, true, s.id); band(s.f + 1200, s.f + 2700, l * 0.35, true, s.id + 1); }
+        else { band(s.f - 1200, s.f - 300, l, true, s.id); band(s.f - 2700, s.f - 1200, l * 0.35, true, s.id + 1); }
+      } else if (s.kind === "am") {
+        if (s.turn && rfHash(Math.floor(t / s.turn), s.id) < 0.5) continue;
+        peak(s.f, 20, lin);
+        const m = lin * 0.04 * (0.3 + rfHash(Math.floor(t * 6), s.id));
+        band(s.f - s.audio, s.f - 100, m, true, s.id); band(s.f + 100, s.f + s.audio, m, true, s.id + 3);
+      } else if (s.kind === "fm") {
+        if (rfHash(Math.floor(t / s.turn), s.id) < 0.5) continue;
+        band(s.f - s.bw / 2, s.f + s.bw / 2, lin * 0.3, false, s.id);
+      } else if (s.kind === "ft8" || s.kind === "ft4") {
+        // 15 s (FT8) or 7.5 s (FT4) slots, ~13 s / 5 s of each sent; 8-FSK tones 6.25 / 20.8 Hz apart, 50 Hz wide
+        const cycle = s.kind === "ft8" ? 15 : 7.5, on = s.kind === "ft8" ? 12.6 : 4.5, w = s.kind === "ft8" ? 50 : 90;
+        const slot = Math.floor(t / cycle), into = t - slot * cycle;
+        if (into < 0.5 || into > 0.5 + on) continue;
+        const count = s.kind === "ft8" ? 22 : 8;
+        for (let i = 0; i < count; i++) {
+          const k = slot * 101 + i;
+          if (rfHash(k, s.id) < 0.3) continue;
+          const at = s.f + 200 + rfHash(i * 13 + (slot & 1), s.id + 1) * 2600;   // a station keeps its audio frequency
+          const tone = Math.floor(rfHash(Math.floor(into / (s.kind === "ft8" ? 0.16 : 0.048)) + i * 7, s.id + 2) * 8);
+          band(at + tone * w / 8, at + tone * w / 8 + w / 8 + 1, dbLin(4 + 22 * rfHash(k, s.id + 3) ** 2), false, 0, 4);
+        }
+      }
+    }
+    for (let b = 0; b < RF_POINTS; b++) {
+      const v = Math.round(this.floor - this.perDb * 10 * Math.log10(p[b]));
+      d[b] = v < 20 ? 20 : v > 254 ? 254 : v;
+    }
+    for (let i = RF_POINTS; i < n; i++) d[i] = d[i % RF_POINTS];    // the second half isn't drawn; keep it the same
+    return d;
+  }
+}
+
 // ---- display.js ----
 // FT-710 DISPLAY machine: RZ/A1H peripherals around the ARM core, ported 1:1 from dev/emu/display_emu.py
 // (same run loop, timing and peripheral answers), plus the MAIN stand-in and the VDC5 compositor.
@@ -1312,9 +2612,9 @@ class SCIF {
     return null;
   }
   levels() {
-    const irq = 221 + 4 * this.ch;
-    if (this.scr & 0x80) this.emu.raiseIrq(irq + 3);
-    if (this.scr & 0x40 && this.rxLen()) this.emu.raiseIrq(irq + 2);
+    const irq = 221 + 4 * this.ch, e = this.emu;
+    if (this.scr & 0x80) e.raiseIrq(irq + 3); else if (e.exactIrq) e.gicPending.delete(irq + 3);
+    if (this.scr & 0x40 && this.rxLen()) e.raiseIrq(irq + 2); else if (e.exactIrq) e.gicPending.delete(irq + 2);   // level: drops when the FIFO is empty
   }
 }
 
@@ -1342,7 +2642,14 @@ class DMAC {
     if (val & 0x01) {
       const e = this.emu, b = this.base(ch);
       const periph = !(e.isRam(e.r(b)) && e.isRam(e.r(b + 4)));
-      const delay = periph ? e.r(b + 8) * DMA_INSNS_PER_BYTE : 0;
+      let delay = periph ? e.r(b + 8) * DMA_INSNS_PER_BYTE : 0;
+      // RSPI in slave mode (SPCR.MSTR = 0): the clock comes from the radio side, so the transfer takes as
+      // long as that master needs. Without this the scope stream (ch5, 1700 bytes from RSPI2, restarted
+      // from its own end interrupt) arrived ~2000 times a second and the redraws used all of the CPU.
+      if (periph && e.spiSlaveBytesPerMs) {
+        const pa = e.isRam(e.r(b)) ? e.r(b + 4) : e.r(b);
+        if (pa >= 0xE800C800 && pa < 0xE800F000 && !(e.r(pa & ~0x7FF) & 0x08)) delay = Math.round(e.r(b + 8) / e.spiSlaveBytesPerMs * e.tickInsns);
+      }
       this.st[ch] |= 0x05;
       this.pending.set(ch, e.executed + delay);
       if (!delay) this.tick();
@@ -1375,6 +2682,134 @@ class DMAC {
   }
 }
 
+// Front-panel inputs (opt-in: Display.enablePanel()). Without a panel these registers fall through to the
+// generic "same read > 2000 times -> toggle 0/FFFFFFFF" loop breaker in mmioRead, which is what made the pots
+// drift and keys "press" themselves (phantom E1 04/05 and E0 frames from the DISPLAY).
+// Pins are from the firmware's own tables (V01-08, RAM 0x208002a4, 0x20800304, 0x20800244). Each entry keeps
+// the last debounced level, initialised to 1 at boot: all keys are active low with pull-ups. A change that is
+// stable for 3 scans is sent to MAIN as E0 01 <code> (pressed) or E0 00 <code> (released); E0 02 was seen for
+// a key held from boot (probably "held long").
+//   direct keys: E0 code 0x301 P3_0, 0x302 P3_6, 0x30F P8_15, 0x312 P9_1, 0x341 P10_6, 0x340 P10_5;
+//   4x4 matrix: column c (0..3) = P8 bit 1/2/7/8, driven low when selected (FUN_201134d0); rows r (0..3) =
+//   P7_13, P7_14, P7_15, P8_0.
+//   resistor ladders on AN3 and AN4 (FUN_201131b4): each voltage gives a step 0..5 (8-bit thresholds below),
+//   the pair is looked up in a 25-entry table (0x201655f4) -> ladder key 1..25. Idle = full scale (5, 5).
+// Encoders (E1 types): 1 = MTU2 ch1 TCNT (phase counting, 0xFCFF0386), 2 = MTU2 ch2 TCNT (0xFCFF0006), both
+// sent as the signed change since the last poll; 3 = IRQ4 (GIC 36, both edges), direction from PPR3 bit 3 vs
+// bit 5 (different = +1), flag in IRQRR bit 4 (handler 0x20112b40).
+// Pots: A/D converter at 0xE8005800, ADDRA..H = AN0..AN7, 12 bit left-justified. AN1 -> E1 04, AN0 -> E1 05
+// (averaged and scaled to 0..FF by FUN_2011296c).
+// Touch panel: resistive, TSC2007-type controller at I2C 0x48 on RIIC ch2 (FUN_201031f8: write a command, wait,
+// read 12 bits). The touch task FUN_20103464 waits until the pen is up (PPR1 bit 3 = 1), arms IRQ3 (GIC 35),
+// sleeps until pen-down, then reads Y (cmd D4), X (C4), Z1 (E4), Z2 (F4) and maps them to the screen with
+// fixed constants: x = (X-3900)*10000/-3720*800/10000, y = (4800000 - 480*((Y-350)*10000/3250))/10000.
+// It accepts the touch if the pressure from X, Z1, Z2 (FUN_201032f0, (Z2/Z1-1)*X/4096*400) is > 0 and < 1300,
+// then waits for pen-up again: one event per press.
+const PPR = 0xFCFE3200, P8 = 0xFCFE3020, ADC = 0xE8005800, IRQRR = 0xFCFEF804, TOUCH_IRQ = 35;
+const touchX = (X) => Math.trunc(Math.trunc((X - 0xF3C) * 10000 / -3720) * 800 / 10000);
+const touchY = (Y) => Math.trunc((0x493E00 + Math.trunc((Y - 0x15E) * 10000 / 0xCB2) * -480) / 10000);
+const rawFor = (f, v) => { let best = 0, bd = 1e9; for (let r = 1; r < 4095; r++) { const d = Math.abs(f(r) - v); if (d < bd) { bd = d; best = r; } } return best; };
+const DIRECT_KEYS = [[0x301, 3, 0], [0x302, 3, 6], [0x30F, 8, 15], [0x312, 9, 1], [0x341, 10, 6], [0x340, 10, 5]];
+const MATRIX_ROWS = [[7, 13], [7, 14], [7, 15], [8, 0]], MATRIX_COLS = [1, 2, 7, 8];
+const LADDER_THR = [[0x16, 0x47, 0x7B, 0xAE, 0xE2], [0x1B, 0x4D, 0x7E, 0xB2, 0xE5]];   // AN3, AN4 (V01-08)
+const LADDER_KEYS = [[1, 0], [2, 0], [0, 1], [0, 2], [0, 3], [1, 1], [1, 2], [1, 3], [2, 1], [2, 2], [2, 3], [3, 2], [0, 4],
+  [1, 4], [2, 4], [3, 4], [3, 1], [3, 3], [4, 1], [4, 2], [4, 3], [4, 4], [4, 0], [0, 5], [5, 0]];  // ladder key n = entry n-1
+const MTU2_TCNT = [0xFCFF0386, 0xFCFF0006];
+// Key names: MAIN's own table (MAIN image 0x83c4, E0 code -> 9-character name). Matrix codes from the DISPLAY's
+// table at 0x20165626 (code = table[row*4 + col]), ladder codes from 0x20165646 (ladder key n -> entry n).
+// The ladders are the microphone keypad; MAIN names only some of its codes (0x343..0x358 have no name).
+// LOCK/PWR (0x300, P2_0) is read elsewhere and isn't modelled.
+const KEY_NAMES = { "TUNE": "301", "MOX/VOX": "302", "FUNC": "30F", "DSP": "312", "MIC FAST": "341", "MIC PTT": "340",
+  "MODE": "M00", "ZIN/SPOT": "M01", "SPLIT": "M02", "CLAR": "M03", "NB": "M10", "M>V": "M11", "V/M W": "M12", "A/B": "M13",
+  "BAND": "M20", "QMB": "M21", "DNR": "M22", "NAR": "M23", "STEP/MCH": "M30", "FINE/FAST": "M31",
+  "MIC UP": "L1", "MIC DOWN": "L2", "MIC P1": "L19", "MIC P2": "L20", "MIC P3": "L21", "MIC P4": "L22", "MIC MUTE": "L23" };
+const keyId = (k) => { k = String(k).toUpperCase(); return KEY_NAMES[k] || k; };
+
+class Panel {
+  constructor(emu) {
+    this.emu = emu;
+    this.adc = new Uint16Array(8).fill(0x800);  // AN0..AN7, 0..0xFFF; AN0/AN1 = the pots (E1 05 / E1 04), at mid travel
+    this.adc[3] = this.adc[4] = 0xFFF;         // ladders idle
+    this.held = new Set();                     // "301", "30F", ... (E0 code in hex), "M<row><col>" or "L<n>"
+    this.releases = [];                        // [executed, key]
+    this.dial3 = 0;                            // IRQ4 encoder steps still to deliver
+    this.p3 = 0;                               // PPR3 bits 3/5 as last set by the IRQ4 encoder
+    this.pen = null;                           // {hold, until, armed}: the touch panel is pressed
+  }
+  // touch the screen at (x, y) in pixels (800x480) for `ms` after the touch task has armed its interrupt
+  // (it may still be busy with the last touch: the pen then stays down until it is ready, at most 1 s)
+  touch(x, y, ms = 120) {
+    x = Math.max(0, Math.min(799, Math.round(x))); y = Math.max(0, Math.min(479, Math.round(y)));
+    const X = rawFor(touchX, x), Y = rawFor(touchY, y), m = this.emu.riic[2].slave(0x48);
+    // the RIIC driver's first read after the address is a dummy: data = 2nd and 3rd byte
+    const put = (cmd, v) => { m[cmd] = 0; m[cmd + 1] = v >> 4; m[cmd + 2] = (v & 15) << 4; };
+    put(0xC4, X); put(0xD4, Y); put(0xE4, 0x400); put(0xF4, 0x600);   // pressure (Z2/Z1-1)*X/4096*400: small and positive
+    this.pen = { hold: ms * this.emu.tickInsns, until: this.emu.executed + 1000 * this.emu.tickInsns, armed: false };
+  }
+  static keys() {
+    return [...DIRECT_KEYS.map(k => k[0].toString(16).toUpperCase()), ...[0, 1, 2, 3].flatMap(r => [0, 1, 2, 3].map(c => `M${r}${c}`)),
+      ...LADDER_KEYS.map((_, i) => `L${i + 1}`)];
+  }
+  // hold a key for `ms` (1 ms = emu.tickInsns instructions); ms = 0 holds it until release().
+  // key = a name from KEY_NAMES ("MODE", "A/B"), an E0 code of a direct key ("301"), "M<row><col>" or "L<n>".
+  // Only one key at a time: a second key pressed while one is held isn't reported (key combinations).
+  press(key, ms = 150) {
+    key = keyId(key); this.held.add(key);
+    if (ms) this.releases.push([this.emu.executed + ms * this.emu.tickInsns, key]);
+  }
+  release(key) { this.held.delete(keyId(key)); }
+  // n counts on encoder 1, 2 (MTU2) or 3 (IRQ4); negative = the other way
+  turn(enc, n) {
+    if (enc === 3) { this.dial3 += n; return; }
+    const a = MTU2_TCNT[enc - 1], e = this.emu;
+    e.regs.set(a, (e.r(a) + n) & 0xFFFF);
+  }
+  read(a) {
+    if (a >= ADC && a < ADC + 0x10) {
+      const ch = (a - ADC) >> 1;
+      if (ch === 3 || ch === 4) {         // a held ladder key sets both ladder voltages to the middle of its steps
+        for (const k of this.held) if (k[0] === "L") {
+          const st = LADDER_KEYS[parseInt(k.slice(1)) - 1][ch - 3], t = LADDER_THR[ch - 3];
+          const lo = st ? t[st - 1] : 0, hi = st < 5 ? t[st] : 0x100;
+          return ((lo + hi) >> 1) << 8;
+        }
+      }
+      return this.adc[ch] << 4;
+    }
+    if (a >= PPR && a < PPR + 0x30) {
+      const port = (a - PPR) >> 2;
+      let v = port === 3 ? this.p3 : port === 1 && !this.pen ? 8 : 0;
+      for (const [code, p, bit] of DIRECT_KEYS) if (p === port && !this.held.has(code.toString(16).toUpperCase())) v |= 1 << bit;
+      const out = this.emu.r(P8);
+      MATRIX_ROWS.forEach(([p, bit], r) => {
+        if (p !== port) return;
+        let pressed = false;
+        MATRIX_COLS.forEach((cb, c) => { if (!(out >> cb & 1) && this.held.has(`M${r}${c}`)) pressed = true; });
+        if (!pressed) v |= 1 << bit;
+      });
+      return v;
+    }
+    if (a === MTU2_TCNT[0] || a === MTU2_TCNT[1]) return this.emu.r(a);
+    return null;
+  }
+  // once per slice
+  tick() {
+    const e = this.emu;
+    if (this.releases.length) this.releases = this.releases.filter(([t, k]) => { if (e.executed >= t) { this.held.delete(k); return false; } return true; });
+    if (this.pen) {
+      if (!this.pen.armed && e.gicEnabled.has(TOUCH_IRQ) && !e.gicPending.has(TOUCH_IRQ) && !e.gicActive.includes(TOUCH_IRQ)) {
+        this.pen.armed = true; this.pen.until = e.executed + this.pen.hold; e.regs.set(IRQRR, e.r(IRQRR) | 8); e.raiseIrq(TOUCH_IRQ); }
+      if (e.executed >= this.pen.until) this.pen = null;
+    }
+    if (this.dial3 && e.gicEnabled.has(36) && !e.gicPending.has(36) && !e.gicActive.includes(36)) {
+      const up = this.dial3 > 0; this.dial3 += up ? -1 : 1;
+      this.p3 = up ? 1 << 3 : 0;
+      e.regs.set(IRQRR, e.r(IRQRR) | 0x10);
+      e.raiseIrq(36);
+    }
+  }
+}
+
 const FRAME_LENGTHS = [[0x20, 151], [0x23, 53], [0x30, 158], [0x31, 161], [0x37, 574], [0x39, 231], [0x3a, 160],
   [0x3f, 3], [0x40, 505], [0x41, 324], [0x43, 33], [0x44, 5], [0x45, 261], [0x42, 253], [0x50, 243], [0x60, 180],
   [0x62, 405], [0x64, 1], [0x65, 7], [0x70, 225], [0x7a, 3], [0x24, 157], [0x21, 3], [0x7b, 3], [0x7c, 3], [0x71, 6],
@@ -1388,6 +2823,10 @@ class MainLink {
     this.pos = 0; this.step = 0; this.lens = null; this.log = [];
     this.block = block || commonBlock();
     this.state = new Uint8Array(180); this.state.set(this.block, 0x0E);
+    this.onFrame = null;          // optional (frame bytes) => void: every frame the DISPLAY sends (E0 keys, E1 knobs, ...)
+    // ACK frames this many instructions late once the handshake is done (0 = at once, the old behaviour). An instant
+    // ACK can arrive before the DISPLAY's sender waits for it; it then resends the frame (seen with key/knob frames).
+    this.ackDelay = 0; this.acks = [];
   }
   static frame(cmd, payload) {
     const f = new Uint8Array(payload.length + 2);
@@ -1410,6 +2849,7 @@ class MainLink {
     return this.lens;
   }
   poll() {
+    while (this.acks.length && this.emu.executed >= this.acks[0]) { this.acks.shift(); this.sc.push([0x06]); }
     const tx = this.sc.tx;
     while (this.pos < tx.length) {
       const c = tx[this.pos];
@@ -1420,7 +2860,8 @@ class MainLink {
       const fr = tx.slice(this.pos, this.pos + n + 2);
       this.pos += n + 2;
       if (this.log.length < 400) this.log.push(`${(this.emu.executed / 1e6).toFixed(1).padStart(8)}M  ${fr.map(x => x.toString(16).padStart(2, "0")).join(" ")}`);
-      this.sc.push([0x06]);
+      if (this.ackDelay && this.step === 2) this.acks.push(this.emu.executed + this.ackDelay); else this.sc.push([0x06]);
+      if (this.onFrame) this.onFrame(fr);
       if (c === 0xF0 && this.step === 0) {
         this.sendState(false);
         const p24 = new Uint8Array(157); p24.set(this.block);
@@ -1450,10 +2891,16 @@ class Display {
     this.sameRead = new Map();
     this.gicEnabled = new Set(); this.gicPending = new Set(); this.gicActive = [];
     this.ostmRunning = [false, false];
+    this.ostmCmp = [31999, 31999]; this.ostmCount = [0, 0];   // compare value, ticks since last interrupt
+    this.ostmExact = false;
+    this.exactIrq = false;        // deliver interrupts right after they are enabled (see GICD ISENABLER)
+    this.spiSlaveBytesPerMs = 0;  // pace slave-mode RSPI DMA at this rate (0 = old behaviour)
+    this.idleSkip = false;        // jump to the next timer tick while the RTOS idle loop spins (see run())
     this.riic = [0, 1, 2, 3].map(ch => new RIIC(this, ch));
     this.scif = [0, 1, 2, 3, 4, 5, 6, 7].map(ch => new SCIF(this, ch));
     this.dmac = new DMAC(this);
     this.main = null;
+    this.panel = null;            // front-panel inputs, see enablePanel()
     this.dmaFeed = new Map();
     this.stopReason = null;
     this.executed = 0; this.ticks = 0; this.frames = 0; this.vsyncEvery = VSYNC_EVERY; this.tickInsns = TICK_INSNS;
@@ -1464,16 +2911,19 @@ class Display {
   }
 
   r(a) { return this.regs.get(a) || 0; }
+  // model the keys, encoders and pots (off by default, so the page's output is unchanged)
+  enablePanel() { return this.panel || (this.panel = new Panel(this)); }
   isRam(a) { a >>>= 0; return (a >= RAM_BASE && a < RAM_BASE + RAM_SIZE) || (a >= RAM_MIRROR && a < RAM_MIRROR + RAM_SIZE); }
 
   mmioRead(a, size) {
     const mask = size === 4 ? 0xFFFFFFFF : (1 << (8 * size)) - 1;
     if (a === GICC + 0x0C) {
-      if (this.gicPending.size) { const irq = this.bestPending(); this.gicPending.delete(irq); this.gicActive.push(irq); return irq; }
+      if (this.gicPending.size && this.bestPending() >= 0) { const irq = this.bestPending(); this.gicPending.delete(irq); this.gicActive.push(irq); return irq; }
       return 1023;
     }
     if (a >= GICD + 0x100 && a < GICD + 0x180) { const n = (a - GICD - 0x100) >> 2; let v = 0; for (const i of this.gicEnabled) if (i >> 5 === n) v |= 1 << (i & 31); return v >>> 0; }
     if (a >= GICD + 0x200 && a < GICD + 0x280) { const n = (a - GICD - 0x200) >> 2; let v = 0; for (const i of this.gicPending) if (i >> 5 === n) v |= 1 << (i & 31); return v >>> 0; }
+    if (this.panel) { const v = this.panel.read(a); if (v !== null) return (v & mask) >>> 0; }
     if (a >= 0xE8200000 && a < 0xE8200800) { const v = this.dmac.read(a); if (v !== null) return v; }
     if (a >= 0xE8007000 && a < 0xE800B000) { const v = this.scif[(a - 0xE8007000) >> 11].read(a & 0x7FF); if (v !== null) return (v & mask) >>> 0; }
     if (a >= 0xFCFEE000 && a < 0xFCFEF000) { const v = this.riic[(a - 0xFCFEE000) >> 10].read(a & 0x3FF); if (v !== null) return (v & mask) >>> 0; }
@@ -1497,12 +2947,19 @@ class Display {
     if (a >= 0xE8200000 && a < 0xE8200800 && this.dmac.write(a, val)) return;
     if (a >= 0xE8007000 && a < 0xE800B000 && this.scif[(a - 0xE8007000) >> 11].write(a & 0x7FF, val)) return;
     if (a >= 0xFCFEE000 && a < 0xFCFEF000 && this.riic[(a - 0xFCFEE000) >> 10].write(a & 0x3FF, val)) return;
-    if (a >= GICD + 0x100 && a < GICD + 0x180) { const n = (a - GICD - 0x100) >> 2; for (let i = 0; i < 32; i++) if (val >>> i & 1) this.gicEnabled.add(32 * n + i); return; }
+    if (a >= GICD + 0x100 && a < GICD + 0x180) {
+      // enabling an interrupt ends the slice so a pending level is delivered at once: the SCIF5 reader
+      // enables IRQ 243 and disables it again a few instructions later, expecting the RX interrupt in between
+      const n = (a - GICD - 0x100) >> 2; for (let i = 0; i < 32; i++) if (val >>> i & 1) this.gicEnabled.add(32 * n + i);
+      if (this.exactIrq) this.cpu.brk = true;
+      return;
+    }
     if (a >= GICD + 0x180 && a < GICD + 0x200) { const n = (a - GICD - 0x180) >> 2; for (let i = 0; i < 32; i++) if (val >>> i & 1) this.gicEnabled.delete(32 * n + i); return; }
     if (a === GICC + 0x10) { const i = this.gicActive.indexOf(val & 0x3FF); if (i >= 0) this.gicActive.splice(i, 1); return; }
     for (let ch = 0; ch < 2; ch++) {
       const b = OSTM[ch];
-      if (a === b + 0x14 && val & 1) this.ostmRunning[ch] = true;
+      if (a === b) this.ostmCmp[ch] = val >>> 0;
+      if (a === b + 0x14 && val & 1) { this.ostmRunning[ch] = true; this.ostmCount[ch] = 0; }
       if (a === b + 0x18 && val & 1) this.ostmRunning[ch] = false;
     }
     this.regs.set(a, val >>> 0);
@@ -1511,7 +2968,7 @@ class Display {
   prio(irq) { return (this.r(GICD + 0x400 + (irq & ~3)) >>> (8 * (irq & 3))) & 0xFF; }
   bestPending() {
     let best = -1, bp = 0;
-    for (const i of this.gicPending) { const p = this.prio(i); if (best < 0 || p < bp || (p === bp && i < best)) { best = i; bp = p; } }
+    for (const i of this.gicPending) { if (this.exactIrq && !this.gicEnabled.has(i)) continue; const p = this.prio(i); if (best < 0 || p < bp || (p === bp && i < best)) { best = i; bp = p; } }
     return best;
   }
   raiseIrq(irq) { if (this.gicEnabled.has(irq)) this.gicPending.add(irq); }
@@ -1527,23 +2984,42 @@ class Display {
     while (this.executed < insns && !this.stopReason) {
       let anyRx = false; for (const sc of this.scif) if (sc.rxLen()) { anyRx = true; break; }
       const n = anyRx ? 400 : sliceN;
-      cpu.run(n);
+      cpu.brk = false; cpu.brkOnUnmask = this.exactIrq;
+      const ran = this.exactIrq ? cpu.run(n) : (cpu.run(n), n);
+      cpu.brk = false;
       if (cpu.stopReason) { this.stopReason = cpu.stopReason; break; }
-      this.executed += n;
+      this.executed += ran;
       const pc = cpu.pc;
-      const spinning = pc === this.lastPc && n === sliceN;
+      // The RTOS idle loop (0x20154340-0x20154378, V01-08) only waits for the tick interrupt to set a flag; its
+      // iteration count is just a load meter. Skipping to the next tick changes nothing else and saves the time.
+      // Only while it really waits: at the wait instructions with the flag ([r4]) still 0. Skipping with work already
+      // flagged (or in the dispatch path 0x2015434c-0x2015436c) left woken tasks READY but never run (touch task 45).
+      if (this.idleSkip && (pc === 0x20154340 || pc === 0x20154344 || pc === 0x20154348 || pc >= 0x20154370 && pc <= 0x20154378) &&
+          !this.gicPending.size && !cpu.read8(cpu.r[4] >>> 0))
+        this.executed = Math.max(this.executed, Math.min(this.nextTick, insns));
+      const spinning = pc === this.lastPc && ran === sliceN;
       this.lastPc = pc;
       if (this.executed >= this.nextTick || spinning) {
         this.nextTick = this.executed + tick;
-        for (let ch = 0; ch < 2; ch++) if (this.ostmRunning[ch]) this.raiseIrq(OSTM_IRQ[ch]);
+        // each OS timer fires at its own period: (CMP+1) counts of P0 (32 MHz) in 1 ms ticks.
+        // The firmware sets OSTM0 to 10 ms (the RTOS tick) and OSTM1 to 1 ms.
+        // Off by default (ostmExact = false): both then fire every tick, which runs the RTOS 10x fast but
+        // is the tested setting for the page. With exact periods the RTOS timeouts are real (needed when
+        // the real MAIN firmware is connected), but the firmware then needs ~800k instructions per tick.
+        for (let ch = 0; ch < 2; ch++) if (this.ostmRunning[ch] && ++this.ostmCount[ch] >= (this.ostmExact ? Math.max(1, Math.round((this.ostmCmp[ch] + 1) / 32000)) : 1)) {
+          this.ostmCount[ch] = 0; this.raiseIrq(OSTM_IRQ[ch]);
+        }
         this.ticks++;
         if (this.ticks % this.vsyncEvery === 0) { for (const i of VDC5_FRAME_IRQS) this.raiseIrq(i); this.frames++; }
       }
       for (const sc of this.scif) sc.levels();
       this.dmac.tick();
       if (this.main) this.main.poll();
+      if (this.panel) this.panel.tick();
       if (this.onSlice) this.onSlice(this);
-      if (this.gicPending.size && !(cpu.ctl & 0x80) && !this.gicActive.length) {
+      // a real GIC keeps a disabled interrupt pending but doesn't forward it (exactIrq): delivering it
+      // anyway ran the SCIF5 RX handler twice for one enable and broke the DISPLAY's 1-byte handshake
+      if (this.gicPending.size && !(cpu.ctl & 0x80) && !this.gicActive.length && (!this.exactIrq || this.bestPending() >= 0)) {
         this.irqsDelivered++;
         cpu.enter(0x12, 0x18, pc + 4);
       }
@@ -1600,25 +3076,47 @@ class Display {
 }
 
 // ---- worker.js ----
-// Web Worker: runs the DISPLAY emulator and posts screen frames to the page.
-// Messages in:  {type:"start", image, freqA, freqB, modeA, modeB, scope}
-//               {type:"update", freqA, freqB, modeA, modeB}   (live VFO frequency/mode change, sent as a 0x20 frame)
+// Web Worker: runs the emulators and posts screen frames to the page. Two modes:
+//  - DISPLAY only: the DISPLAY firmware with a small MAIN stand-in (fast; most keys get no answer).
+//  - DISPLAY + MAIN: both firmwares, linked by their serial port, stepped in 1 ms of radio time (see probe/README.md).
+// Messages in:  {type:"start", image, mainImage?, freqA, freqB, modeA, modeB, scope}
+//               {type:"update", freqA, freqB, modeA, modeB}   (stand-in only: live VFO change, sent as a 0x20 frame)
+//               {type:"key", name}                             (press a front-panel / microphone key, see KEY_NAMES)
+//               {type:"turn", enc, n}                          (turn the main dial, FUNC knob or MULTI knob by n counts)
+//               {type:"pot", ch, value}                        (pot 0 or 1, 0..0xFFF)
+//               {type:"touch", x, y}                           (touch the screen, pixels 0..799 / 0..479)
+//               {type:"cat", text}                             (MAIN only: send a CAT command, e.g. "FA014074000;")
+//               {type:"scope", on}                             (made-up band activity on the scope on/off, see rf.js)
+//               {type:"pause", paused}                         (MAIN only: stop/resume radio time, e.g. while the tab is hidden)
 //               {type:"stop"}
-// Messages out: {type:"progress", executed, seconds, mips, phase}
+// Messages out: {type:"progress", executed, seconds, mips, phase}   (stand-in)
+//               {type:"radio", t, speed, phase}                 (MAIN: radio time in ms, speed vs real time)
 //               {type:"frame", width, height, data}           (RGBA, transferred)
+//               {type:"input", text}                           (a key/knob frame the DISPLAY sent, and what the stand-in did)
+//               {type:"state", freqA, freqB, modeA, modeB}     (the stand-in's VFOs changed)
+//               {type:"cat", text}                             (MAIN's CAT answer)
 //               {type:"done", reason} / {type:"error", message}
 
-const BOOT = 400e6, AFTER_UPDATE = 60e6, CHUNK = 10e6, FRAME_EVERY = 40e6, SCOPE_DMA_CH = 5;
-let emu = null, target = 0, phaseStart = 0, ranSince = 0, lastFrame = 0, gen = 0;
 
-function demoScope() {
-  const sig = [[180, 90], [330, 150], [520, 60], [700, 120]];
-  return (n) => {
-    const d = new Uint8Array(n);
-    for (let i = 0; i < n; i++) d[i] = 215 + Math.floor(Math.random() * 31);
-    for (const [c, h] of sig) for (let k = -5; k <= 5; k++) if (c + k >= 0 && c + k < n) d[c + k] = Math.min(d[c + k], h + Math.abs(k) * 22);
-    return d;
-  };
+
+
+const BOOT = 400e6, AFTER_UPDATE = 60e6, AFTER_INPUT = 40e6, CHUNK = 10e6, FRAME_EVERY = 40e6, SCOPE_DMA_CH = 5;
+const MAX_TURN = 100;   // counts per chunk: the firmware sends the change per poll as a signed byte
+let emu = null, target = 0, phaseStart = 0, ranSince = 0, lastFrame = 0, gen = 0, running = false, booting = false;
+let vfo = null, fast = false, rf = null;
+const pendingTurn = [0, 0, 0, 0];
+
+const BANDS = [1.8e6, 3.5e6, 7.0e6, 10.1e6, 14.0e6, 18.068e6, 21.0e6, 24.89e6, 28.0e6, 50.0e6];
+const hx = (b) => b.toString(16).padStart(2, "0").toUpperCase();
+// E0 code -> key name. Direct keys by code, matrix and ladder keys through the DISPLAY's code tables
+// (V01-08: 0x20165626 = matrix row*4+col, 0x20165646 = ladder key n)
+const MATRIX_CODES = ["30C", "307", "305", "306", "303", "308", "309", "30A", "30B", "30E", "304", "30D", "310", "311"];
+const LADDER_CODES = ["348", "34E", "343", "344", "345", "349", "34A", "34B", "34F", "350", "351", "356", "346", "34C", "352",
+  "358", "355", "357", "35B", "35C", "35D", "35E", "35A", "348", "34E"];
+const CODE_NAMES = new Map();
+for (const [name, id] of Object.entries(KEY_NAMES)) {
+  const code = id[0] === "M" ? MATRIX_CODES[4 * +id[1] + +id[2]] : id[0] === "L" ? LADDER_CODES[+id.slice(1) - 1] : id;
+  CODE_NAMES.set(code, name);
 }
 
 function frame() {
@@ -1627,36 +3125,220 @@ function frame() {
   lastFrame = emu.executed;
 }
 
+function sendVfo() {
+  const blk = commonBlock(vfo.freqA, vfo.freqB, vfo.modeA, vfo.modeB);
+  emu.main.send(0x20, blk); rf.fromBlock(blk);
+  postMessage({ type: "state", ...vfo });
+  extend(AFTER_UPDATE);
+}
+const clampF = (f) => Math.min(Math.max(Math.round(f), 30000), 75e6);
+const mhz = (f, d = 5) => (f / 1e6).toFixed(d) + " MHz";
+
+// What an E0/E1 frame from the DISPLAY means: {text, name, ev, type, d}, or null for other frames
+function describe(fr) {
+  const c = fr[0];
+  if (c === 0xE0) {
+    const code = (fr[2] << 8 | fr[3]).toString(16).toUpperCase(), ev = fr[1];
+    // codes below 0x100 come from the touch screen: the DISPLAY turns a touched on-screen button into a key code
+    const name = CODE_NAMES.get(code) || (fr[2] === 0 ? "screen button 0x" + code : "key 0x" + code);
+    return { name, ev, text: `${name} ${ev === 1 ? "pressed" : ev === 0 ? "released" : "held (" + ev + ")"}` };
+  }
+  if (c === 0xE1) {
+    const type = fr[1], v = fr[2], d = v > 127 ? v - 256 : v, sd = (d > 0 ? "+" : "") + d;
+    const text = type === 1 ? `main dial ${sd}` : type === 2 ? `FUNC knob ${sd}` : type === 3 ? `MULTI knob ${sd}` :
+      type === 4 || type === 5 ? `pot ${type - 3} at ${hx(v)}` : `knob type ${type}`;
+    return { type, d, text };
+  }
+  return null;
+}
+const logFrame = (fr, info, act) => postMessage({ type: "input", text: `${fr.slice(0, -1).map(hx).join(" ").padEnd(18)} ${info.text}${act ? " → " + act : ""}` });
+
+// The stand-in's answer to the DISPLAY's key and knob frames: a small part of what MAIN does.
+function onDisplayFrame(fr) {
+  const info = describe(fr); if (!info) return;
+  let act = "";
+  if (fr[0] === 0xE0 && info.ev === 1) act = keyAction(info.name);
+  if (fr[0] === 0xE1) {
+    const d = info.d;
+    if (info.type === 1) { vfo.freqA = clampF(vfo.freqA + d * (fast ? 200 : 20)); sendVfo(); act = "VFO-A " + mhz(vfo.freqA); }
+    if (info.type === 3) { const st = 5000; vfo.freqA = clampF(Math.round(vfo.freqA / st) * st + Math.sign(d) * st); sendVfo(); act = "VFO-A " + mhz(vfo.freqA, 3); }
+  }
+  logFrame(fr, info, act);
+}
+
+function keyAction(name) {
+  if (name === "MODE") { vfo.modeA = (vfo.modeA + 1) % MODES.length; sendVfo(); return "VFO-A " + MODES[vfo.modeA]; }
+  if (name === "A/B") { [vfo.freqA, vfo.freqB, vfo.modeA, vfo.modeB] = [vfo.freqB, vfo.freqA, vfo.modeB, vfo.modeA]; sendVfo(); return "VFO-A and VFO-B swapped"; }
+  if (name === "BAND" || name === "MIC UP" || name === "MIC DOWN") {
+    const up = name !== "MIC DOWN";
+    const i = up ? BANDS.findIndex(b => b > vfo.freqA + 1) : BANDS.findLastIndex(b => b < vfo.freqA - 1);
+    vfo.freqA = BANDS[i < 0 ? (up ? 0 : BANDS.length - 1) : i]; sendVfo(); return "VFO-A " + mhz(vfo.freqA, 3);
+  }
+  if (name === "FINE/FAST" || name === "MIC FAST") { fast = !fast; return `dial step ${fast ? 200 : 20} Hz`; }
+  return "no answer from the stand-in (this needs MAIN)";
+}
+
+function extend(n) {
+  if (!emu || booting) return;
+  target = Math.max(target, emu.executed + n);
+  if (!running) { phaseStart = emu.executed; ranSince = 0; running = true; setTimeout(() => loop(gen), 0); }
+}
+
 function loop(g) {
   if (g !== gen || !emu) return;
+  for (let k = 1; k <= 3; k++) if (pendingTurn[k]) {
+    const n = Math.max(-MAX_TURN, Math.min(MAX_TURN, pendingTurn[k]));
+    emu.panel.turn(k, n); pendingTurn[k] -= n;
+    target = Math.max(target, emu.executed + AFTER_INPUT);
+  }
   const start = performance.now();
   emu.run(Math.min(target, emu.executed + CHUNK));
   ranSince += performance.now() - start;
   const secs = ranSince / 1000;
-  postMessage({ type: "progress", executed: emu.executed, target, seconds: secs, mips: (emu.executed - phaseStart) / 1e6 / Math.max(secs, 1e-3), phase: target - phaseStart === BOOT ? "boot" : "update" });
+  postMessage({ type: "progress", executed: emu.executed, target, seconds: secs, mips: (emu.executed - phaseStart) / 1e6 / Math.max(secs, 1e-3), phase: booting ? "boot" : "update" });
   if (emu.executed - lastFrame >= FRAME_EVERY) frame();
-  if (emu.stopReason) { frame(); postMessage({ type: "done", reason: emu.stopReason }); return; }
-  if (emu.executed >= target) { frame(); postMessage({ type: "done", reason: null }); return; }
+  if (emu.stopReason) { running = false; frame(); postMessage({ type: "done", reason: emu.stopReason }); return; }
+  if (emu.executed >= target) { running = false; booting = false; frame(); postMessage({ type: "done", reason: null }); return; }
   setTimeout(() => loop(g), 0);
+}
+
+// ---------------- DISPLAY + MAIN ----------------
+// Emulated clocks: 1 ms of radio time = DISPLAY_INSNS DISPLAY instructions and MAIN_IPS/1000 MAIN instructions.
+// Both CPUs are busy all the time after boot (MAIN polls, the DISPLAY redraws the 3DSS scope), so these set the
+// speed. The real chips run ~400 M and ~100 M instructions/s; at those rates a browser manages ~1/6 of real time.
+const DISPLAY_INSNS = 100000, MAIN_IPS = 25e6, POWER_ON_MS = 300, READY_MS = 5500;
+let co = null;
+
+function coStart(m) {
+  const disp = new Display(new Uint8Array(m.image));
+  disp.ostmExact = true; disp.exactIrq = true; disp.cpu.secureAF = true; disp.idleSkip = true;
+  disp.spiSlaveBytesPerMs = 10; disp.tickInsns = DISPLAY_INSNS;
+  disp.enablePanel();
+  const main = new MainBoard(new Uint8Array(m.mainImage)); main.reset();
+  main.insnsPerSec = MAIN_IPS; main.pclkPerInsn = 60e6 / MAIN_IPS;       // keep PCLK at 60 MHz: same timers and baud rates
+  const cat = [];
+  rf = new RfScene(181, 1.2); rf.on = m.scope !== false; rf.now = () => co.t;   // MAIN's scope level: see rf.js
+  disp.dmaFeed.set(SCOPE_DMA_CH, (n) => rf.frame(n));
+  main.onTx = (ch, b) => {
+    if (ch === 1) { disp.scif[5].push([b]); coWatch(b); }
+    else if (ch === 3) { cat.push(b); if (b === 0x3B) { postMessage({ type: "cat", text: String.fromCharCode(...cat) }); cat.length = 0; } }
+  };
+  attachDSP(main);
+  co = { disp, main, t: 0, d2m: [], m2d: [], lens: new Map(FRAME_LENGTHS), paused: false, wall0: performance.now(), t0: 0, lastFrame: 0, g: ++gen };
+  setTimeout(() => coLoop(co.g), 0);
+}
+
+function coStep() {
+  const { disp, main } = co, t = ++co.t;
+  if (t % 20 === 0) for (let k = 1; k <= 3; k++) if (pendingTurn[k]) {
+    const n = Math.max(-MAX_TURN, Math.min(MAX_TURN, pendingTurn[k])); disp.panel.turn(k, n); pendingTurn[k] -= n;
+  }
+  disp.run(t * disp.tickInsns);
+  const tx = disp.scif[5].tx;
+  if (tx.length) { main.sciSend(1, tx); for (const b of tx) coParse(b); tx.length = 0; }
+  if (t === POWER_ON_MS) main.sciSend(3, Array.from("PS1;", c => c.charCodeAt(0)));     // power on, as the POWER key would
+  main.run(main.insnsPerSec / 1000);
+  if (t % 1000 === 0) for (const p of main.sci) p.out.length = 0;                     // nothing reads the TX history
+  return disp.stopReason || main.cpu.stopReason || main.stopReason;
+}
+
+// MAIN's status block (frames 0x20 and 0x24) has VFO-A and the scope span: the made-up signals follow it
+function coWatch(b) {
+  const f = co.m2d;
+  if (!f.length && (b === 0x06 || b === 0x15)) return;
+  f.push(b);
+  const n = co.lens.get(f[0]);
+  if (n === undefined) { f.length = 0; return; }
+  if (f.length < n + 2) return;
+  if (f[0] === 0x20 || f[0] === 0x24) rf.fromBlock(f.slice(1, 152));
+  f.length = 0;
+}
+
+// split the DISPLAY's bytes to MAIN into frames, for the log
+function coParse(b) {
+  const f = co.d2m;
+  if (!f.length && (b === 0x06 || b === 0x15)) return;
+  f.push(b);
+  const n = co.lens.get(f[0]);
+  if (n === undefined) { f.length = 0; return; }
+  if (f.length < n + 2) return;
+  const fr = f.slice(); f.length = 0;
+  const info = describe(fr); if (info) logFrame(fr, info, "");
+}
+
+function coLoop(g) {
+  if (!co || g !== co.g || co.paused) return;
+  const start = performance.now();
+  let stop = null;
+  // run up to ~30 ms of wall time per turn, but never ahead of real time
+  while (performance.now() - start < 30) {
+    if (co.t - co.t0 >= performance.now() - co.wall0) break;
+    if ((stop = coStep())) break;
+  }
+  const now = performance.now();
+  if (now - co.lastFrame > 100 || stop) { const s = co.disp.compose(0); if (s) postMessage({ type: "frame", width: s.width, height: s.height, data: s.data.buffer }, [s.data.buffer]); co.lastFrame = now; }
+  const speed = (co.t - co.t0) / Math.max(1, now - co.wall0);
+  postMessage({ type: "radio", t: co.t, speed, phase: co.t < READY_MS ? "boot" : "ready" });
+  if (stop) { postMessage({ type: "done", reason: stop }); co = null; return; }
+  setTimeout(() => coLoop(g), co.t - co.t0 >= now - co.wall0 ? 10 : 0);
+}
+
+function coMessage(m) {
+  const { disp, main } = co;
+  if (m.type === "key") disp.panel.press(m.name, 100);
+  else if (m.type === "turn") pendingTurn[m.enc] += m.n;
+  else if (m.type === "pot") disp.panel.adc[m.ch] = m.value;
+  else if (m.type === "touch") disp.panel.touch(m.x, m.y, 120);
+  else if (m.type === "scope") rf.on = m.on;
+  else if (m.type === "cat") main.sciSend(3, Array.from(m.text, c => c.charCodeAt(0) & 0xFF));
+  else if (m.type === "pause") {
+    if (m.paused) co.paused = true;
+    else if (co.paused) { co.paused = false; co.wall0 = performance.now(); co.t0 = co.t; setTimeout(() => coLoop(co.g), 0); }
+  }
 }
 
 onmessage = (e) => {
   const m = e.data;
   try {
+    if (m.type === "start" && m.mainImage) { gen++; emu = null; pendingTurn.fill(0); coStart(m); return; }
+    if (co && m.type !== "start" && m.type !== "stop") { coMessage(m); return; }
     if (m.type === "start") {
-      gen++;
+      gen++; co = null;
       emu = new Display(new Uint8Array(m.image));
+      emu.enablePanel();
+      // Without these two the DISPLAY's serial reader can starve and key/knob frames get sent 2-4 times
+      // (see probe/README.md): interrupts are taken at once and CPSR.F can be cleared, as on the real chip.
+      emu.exactIrq = true; emu.cpu.secureAF = true;
+      vfo = { freqA: m.freqA, freqB: m.freqB, modeA: m.modeA, modeB: m.modeB }; fast = false; pendingTurn.fill(0);
       emu.main = new MainLink(emu, commonBlock(m.freqA, m.freqB, m.modeA, m.modeB));
-      if (m.scope) emu.dmaFeed.set(SCOPE_DMA_CH, demoScope());
-      target = BOOT; phaseStart = 0; ranSince = 0; lastFrame = 0;
+      emu.main.onFrame = onDisplayFrame;
+      emu.main.ackDelay = emu.tickInsns;   // ACK 1 ms late, as a real MAIN would
+      rf = new RfScene(); rf.on = m.scope !== false; rf.now = () => emu.executed / emu.tickInsns;
+      rf.fromBlock(commonBlock(m.freqA, m.freqB, m.modeA, m.modeB));
+      emu.dmaFeed.set(SCOPE_DMA_CH, (n) => rf.frame(n));
+      target = BOOT; phaseStart = 0; ranSince = 0; lastFrame = 0; running = true; booting = true;
       setTimeout(() => loop(gen), 0);
     } else if (m.type === "update" && emu) {
-      gen++;
-      emu.main.send(0x20, commonBlock(m.freqA, m.freqB, m.modeA, m.modeB));
-      phaseStart = emu.executed; target = emu.executed + AFTER_UPDATE; ranSince = 0;
-      setTimeout(() => loop(gen), 0);
+      vfo = { freqA: m.freqA, freqB: m.freqB, modeA: m.modeA, modeB: m.modeB };
+      const blk = commonBlock(m.freqA, m.freqB, m.modeA, m.modeB);
+      emu.main.send(0x20, blk); rf.fromBlock(blk);
+      extend(AFTER_UPDATE);
+    } else if (m.type === "touch" && emu) {
+      emu.panel.touch(m.x, m.y, 120);
+      extend(AFTER_INPUT + 120 * emu.tickInsns);
+    } else if (m.type === "key" && emu) {
+      emu.panel.press(m.name, 100);
+      extend(AFTER_INPUT + 100 * emu.tickInsns);
+    } else if (m.type === "turn" && emu) {
+      pendingTurn[m.enc] += m.n;
+      extend(AFTER_INPUT);
+    } else if (m.type === "pot" && emu) {
+      emu.panel.adc[m.ch] = m.value;
+      extend(AFTER_INPUT);
+    } else if (m.type === "scope" && emu) {
+      rf.on = m.on;
     } else if (m.type === "stop") {
-      gen++; emu = null;
+      gen++; emu = null; co = null; running = false;
     }
   } catch (err) {
     postMessage({ type: "error", message: String(err && err.message || err) });
@@ -1708,7 +3390,32 @@ function parseFirmware(buf) {
   // already decoded DISPLAY image: starts with an ARM vector table (B instructions)
   if (raw.length > 0x100000 && raw[3] === 0xEA && raw[7] === 0xEA)
     return { kind: "bin", tag: "PC", tagName: SFL_TAGS.PC, title: "", version: "", date: "", sizeOk: true, crcOk: true, image: raw };
-  throw new Error("Not an FT-710 .SFL file or decoded DISPLAY image.");
+  // already decoded MAIN image: the RX651's top 512 KB of code flash, reset vector in the last word
+  if (raw.length === 0x80000 && (raw[0x7FFFF] & 0xFF) === 0xFF && raw[0x7FFFC] !== 0xFF)
+    return { kind: "bin", tag: "MC", tagName: SFL_TAGS.MC, title: "", version: "", date: "", sizeOk: true, crcOk: true, image: raw };
+  throw new Error("Not an FT-710 .SFL file or a decoded DISPLAY/MAIN image.");
+}
+
+// MAIN's SFL payload is Motorola S-records. The RX651's code flash is the top 512 KB (0xFFF80000-0xFFFFFFFF);
+// records elsewhere (option-setting memory at 0xFE7F5Dxx) are skipped. Returns the 512 KB image, unused bytes 0xFF.
+const MAIN_BASE = 0xFFF80000, MAIN_SIZE = 0x80000;
+function srecToMain(image) {
+  const out = new Uint8Array(MAIN_SIZE).fill(0xFF);
+  const text = new TextDecoder("latin1").decode(image);
+  let n = 0;
+  for (const line of text.split(/\r?\n/)) {
+    const t = line[1];
+    if (line[0] !== "S" || !"123".includes(t)) continue;
+    const al = { 1: 2, 2: 3, 3: 4 }[t], cnt = parseInt(line.slice(2, 4), 16);
+    const addr = parseInt(line.slice(4, 4 + 2 * al), 16);
+    for (let i = 0; i < cnt - al - 1; i++) {
+      const a = addr + i - MAIN_BASE;
+      if (a >= 0 && a < MAIN_SIZE) out[a] = parseInt(line.substr(4 + 2 * al + 2 * i, 2), 16);
+    }
+    n++;
+  }
+  if (!n) throw new Error("No S-records in the MAIN firmware.");
+  return out;
 }
 
 (() => {
@@ -1719,27 +3426,57 @@ function parseFirmware(buf) {
   const fa = $("fa"), fb = $("fb"), ma = $("ma"), mb = $("mb"), scope = $("scope"), apply = $("apply");
   for (const s of [ma, mb]) MODES.forEach((m, i) => s.add(new Option(m, i)));
   ma.value = 1; mb.value = 0;
+  const panel = $("panel"), logEl = $("log"), logLines = [];
+  const FRONT = ["TUNE", "MOX/VOX", "FUNC", "DSP", "MODE", "BAND", "A/B", "SPLIT", "CLAR", "ZIN/SPOT", "NB", "DNR", "NAR", "QMB", "M>V", "V/M W", "STEP/MCH", "FINE/FAST"];
+  const MIC = ["MIC UP", "MIC DOWN", "MIC FAST", "MIC P1", "MIC P2", "MIC P3", "MIC P4", "MIC MUTE", "MIC PTT"];
+  const ANSWERED = new Set(["MODE", "BAND", "A/B", "FINE/FAST", "MIC UP", "MIC DOWN", "MIC FAST"]);
+  const keyButtons = [];
+  for (const [id, names] of [["keys-front", FRONT], ["keys-mic", MIC]]) for (const n of names) {
+    const b = document.createElement("button"); b.textContent = n.replace(/^MIC /, ""); b.title = n;
+    b.onclick = () => input({ type: "key", name: n }); $(id).appendChild(b); keyButtons.push(b);
+  }
+  const markKeys = () => { for (const b of keyButtons) b.className = withMain() || ANSWERED.has(b.title) ? "" : "ghost"; };
+  panel.querySelectorAll("button[data-enc]").forEach(b => b.onclick = () => input({ type: "turn", enc: +b.dataset.enc, n: +b.dataset.n }));
+  // AN1 is reported as E1 04 (pot 1), AN0 as E1 05 (pot 2)
+  $("pot1").onchange = (e) => input({ type: "pot", ch: 1, value: +e.target.value });
+  $("pot2").onchange = (e) => input({ type: "pot", ch: 0, value: +e.target.value });
+  canvas.addEventListener("wheel", (e) => { if (!booted) return; e.preventDefault(); input({ type: "turn", enc: 1, n: e.deltaY < 0 ? 5 : -5 }); }, { passive: false });
+  // a click on the screen is a touch at that pixel of the 800x480 panel
+  canvas.addEventListener("pointerdown", (e) => {
+    if (!booted || e.button !== 0) return;
+    const r = canvas.getBoundingClientRect();
+    input({ type: "touch", x: Math.round((e.clientX - r.left) * canvas.width / r.width), y: Math.round((e.clientY - r.top) * canvas.height / r.height) });
+  });
+  function input(m) { if (worker && booted) worker.postMessage(m); }
+  function addLog(t) { logLines.push(t); if (logLines.length > 300) logLines.shift(); logEl.textContent = logLines.join("\n"); logEl.scrollTop = logEl.scrollHeight; }
 
   const workerUrl = URL.createObjectURL(new Blob([$("worker-src").textContent], { type: "text/javascript" }));
-  let worker = null, image = null, booted = false, running = false, applied = null;
+  let worker = null, booted = false, running = false, applied = null;
+  const fw = { display: null, main: null };          // {image, label}
+  const withMain = () => !!(fw.display && fw.main);
 
   const settings = () => ({ freqA: Math.round(+fa.value * 1e6), freqB: Math.round(+fb.value * 1e6), modeA: +ma.value, modeB: +mb.value, scope: scope.checked });
   const valid = (s) => [s.freqA, s.freqB].every(f => f >= 30000 && f <= 99999999) && Number.isFinite(s.freqA + s.freqB);
 
   function start() {
     const s = settings();
-    if (!valid(s)) { status.innerHTML = '<span class="bad">Frequencies must be between 0.03 and 99.999999 MHz.</span>'; return; }
+    if (!withMain() && !valid(s)) { status.innerHTML = '<span class="bad">Frequencies must be between 0.03 and 99.999999 MHz.</span>'; return; }
     if (worker) worker.terminate();
     worker = new Worker(workerUrl);
     worker.onmessage = onMessage;
     worker.onerror = (e) => { status.innerHTML = `<span class="bad">Emulator error: ${e.message}</span>`; running = false; apply.disabled = false; };
     booted = false; running = true; applied = s; apply.disabled = true;
-    overlay.textContent = "Starting the firmware…"; overlay.style.display = "flex";
+    document.body.classList.toggle("with-main", withMain()); markKeys();
+    panel.classList.add("busy"); canvas.classList.remove("touch"); logLines.length = 0; logEl.textContent = ""; $("catlog").textContent = "";
+    overlay.textContent = withMain() ? "Starting both firmwares…" : "Starting the firmware…"; overlay.style.display = "flex";
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     bar.style.display = "block"; barFill.style.width = "0";
-    const copy = image.slice();
-    worker.postMessage({ type: "start", image: copy.buffer, ...s }, [copy.buffer]);
+    const img = fw.display.image.slice(), msg = { type: "start", image: img.buffer, ...s }, tr = [img.buffer];
+    if (withMain()) { const mi = fw.main.image.slice(); msg.mainImage = mi.buffer; tr.push(mi.buffer); }
+    worker.postMessage(msg, tr);
   }
+
+  function ready() { booted = true; bar.style.display = "none"; panel.classList.remove("busy"); canvas.classList.add("touch"); }
 
   function onMessage(e) {
     const m = e.data;
@@ -1747,16 +3484,29 @@ function parseFirmware(buf) {
       if (canvas.width !== m.width || canvas.height !== m.height) { canvas.width = m.width; canvas.height = m.height; }
       ctx.putImageData(new ImageData(new Uint8ClampedArray(m.data), m.width, m.height), 0, 0);
       overlay.style.display = "none";
+    } else if (m.type === "input") {
+      addLog(m.text);
+    } else if (m.type === "cat") {
+      $("catlog").textContent = "→ " + m.text;
+    } else if (m.type === "state") {
+      fa.value = (m.freqA / 1e6).toFixed(6).replace(/0{1,3}$/, ""); fb.value = (m.freqB / 1e6).toFixed(6).replace(/0{1,3}$/, "");
+      ma.value = m.modeA; mb.value = m.modeB; applied = { ...applied, ...m };
+    } else if (m.type === "radio") {
+      const boot = m.phase === "boot";
+      if (boot) barFill.style.width = (100 * Math.min(1, m.t / 5500)).toFixed(1) + "%";
+      else if (!booted) ready();
+      status.textContent = `${boot ? "Booting" : "Running"} · radio time ${(m.t / 1000).toFixed(1)} s · ${m.speed.toFixed(2)}× real time` +
+        (m.speed < 0.98 ? "" : " (paced to real time)") + (document.hidden ? " · paused while the page is hidden" : "");
     } else if (m.type === "progress") {
       const frac = m.phase === "boot" ? m.executed / m.target : 1;
       barFill.style.width = (100 * frac).toFixed(1) + "%";
       status.textContent = m.phase === "boot"
         ? `Booting: ${(m.executed / 1e6).toFixed(0)}M of ${(m.target / 1e6).toFixed(0)}M instructions · ${m.seconds.toFixed(1)} s · ${m.mips.toFixed(0)} M instructions/s`
-        : `Updating the VFO display: ${m.seconds.toFixed(1)} s`;
+        : `Running: ${m.seconds.toFixed(1)} s`;
     } else if (m.type === "done") {
       running = false; apply.disabled = false;
       if (m.reason) status.innerHTML = `<span class="bad">The firmware stopped: ${m.reason}</span>`;
-      else { booted = true; status.textContent += " · ready"; bar.style.display = "none"; }
+      else { if (!booted) ready(); status.textContent += " · ready"; }
     } else if (m.type === "error") {
       running = false; apply.disabled = false;
       status.innerHTML = `<span class="bad">Emulator error: ${m.message}</span>`;
@@ -1764,53 +3514,75 @@ function parseFirmware(buf) {
   }
 
   apply.onclick = () => {
-    if (!image || running) return;
+    if (!fw.display || running) return;
     const s = settings();
     if (!valid(s)) { status.innerHTML = '<span class="bad">Frequencies must be between 0.03 and 99.999999 MHz.</span>'; return; }
-    if (booted && applied && s.scope === applied.scope) {
+    if (booted && applied) {
       running = true; apply.disabled = true; applied = s;
       worker.postMessage({ type: "update", ...s });
     } else start();
   };
+  const sendCat = () => { let t = $("cat").value.trim(); if (!t) return; if (!t.endsWith(";")) t += ";"; $("catlog").textContent = "sent " + t; input({ type: "cat", text: t }); };
+  $("catsend").onclick = sendCat;
+  $("cat").onkeydown = (e) => { if (e.key === "Enter") sendCat(); };
+  // the scope signals switch on and off live, in both modes; the two boxes (one per mode's row) stay in step
+  document.querySelectorAll(".scopecb").forEach(c => c.onchange = () => {
+    document.querySelectorAll(".scopecb").forEach(o => o.checked = c.checked);
+    if (applied) applied.scope = c.checked;
+    if (worker) worker.postMessage({ type: "scope", on: c.checked });
+  });
+  document.addEventListener("visibilitychange", () => { if (worker && withMain()) worker.postMessage({ type: "pause", paused: document.hidden }); });
 
   // Embedded pages (e.g. a sandboxed viewer) usually may not start downloads: offer right-click instead.
   let framed = true; try { framed = window.self !== window.top; } catch (e) {}
-  if (framed) { $("png").style.display = "none"; $("pnghint").style.display = "inline"; }
-  $("png").onclick = () => canvas.toBlob((b) => {
+  if (framed) { $("png").style.display = $("png2").style.display = "none"; $("pnghint").style.display = "inline"; }
+  $("png").onclick = $("png2").onclick = () => canvas.toBlob((b) => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(b); a.download = "ft710-display.png"; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
 
-  async function load(f) {
-    let fw;
-    try { fw = parseFirmware(await f.arrayBuffer()); }
-    catch (err) { info.innerHTML = `<span class="bad">${f.name}: ${err.message}</span>`; return; }
-    if (fw.tag !== "PC") {
-      info.innerHTML = `<span class="bad">${f.name} is the ${fw.tagName} firmware.</span> This page needs the DISPLAY file (FT-710_DISPLAY_V….SFL).`;
-      return;
-    }
+  function describe(f, x) {
     const parts = [`<b>${f.name}</b>`];
-    if (fw.kind === "sfl") {
-      parts.push(fw.version ? `DISPLAY firmware ${fw.version}` : "DISPLAY firmware", fw.date && `dated ${fw.date}`,
-        fw.crcOk && fw.sizeOk ? '<span class="ok">checksum OK</span>' : '<span class="warn">checksum does not match: the file may be damaged or modified</span>');
-    } else parts.push(`decoded DISPLAY image, ${(fw.image.length / 1024).toFixed(0)} KB`);
-    info.innerHTML = parts.filter(Boolean).join(" · ");
-    image = fw.image;
+    if (x.kind === "sfl") parts.push(x.version ? `${x.tag === "MC" ? "MAIN" : "DISPLAY"} firmware ${x.version}` : x.tagName, x.date && `dated ${x.date}`,
+      x.crcOk && x.sizeOk ? '<span class="ok">checksum OK</span>' : '<span class="warn">checksum does not match: the file may be damaged or modified</span>');
+    else parts.push(`decoded ${x.tag === "MC" ? "MAIN" : "DISPLAY"} image, ${(x.image.length / 1024).toFixed(0)} KB`);
+    return parts.filter(Boolean).join(" · ");
+  }
+
+  async function load(files) {
+    const msgs = [];
+    let changed = false;
+    for (const f of files) {
+      let x;
+      try { x = parseFirmware(await f.arrayBuffer()); }
+      catch (err) { msgs.push(`<span class="bad">${f.name}: ${err.message}</span>`); continue; }
+      if (x.tag === "PC") { fw.display = { image: x.image, label: describe(f, x) }; changed = true; }
+      else if (x.tag === "MC") {
+        try { fw.main = { image: x.kind === "sfl" ? srecToMain(x.image) : x.image, label: describe(f, x) }; changed = true; }
+        catch (err) { msgs.push(`<span class="bad">${f.name}: ${err.message}</span>`); }
+      } else msgs.push(`<span class="bad">${f.name} is the ${x.tagName} firmware.</span> This page uses the DISPLAY and MAIN files.`);
+    }
+    const lines = [fw.display && fw.display.label, fw.main && fw.main.label, ...msgs].filter(Boolean);
+    if (fw.main && !fw.display) lines.push("Now drop the DISPLAY file (FT-710_DISPLAY_V….SFL) as well.");
+    else if (fw.display && !fw.main) lines.push('<span style="color:var(--dim)">Add FT-710_MAIN_V….SFL to run the real radio logic.</span>');
+    info.innerHTML = lines.join("<br>");
+    if (!changed || !fw.display) return;
     drop.classList.add("small");
-    drop.querySelector("strong").textContent = "Drop another file, or click to choose";
-    $("screenwrap").style.display = "block"; $("controls").style.display = "block";
+    drop.querySelector("strong").textContent = withMain() ? "Drop other files, or click to choose" : "Drop the MAIN file too, or other files";
+    $("screenwrap").style.display = "block"; $("controls").style.display = "block"; panel.style.display = "block";
     start();
   }
-  window.ft710Load = (buf, name = "firmware") => load({ name, arrayBuffer: async () => buf });  // for testing
+  // for testing: ft710Load(buffer, name) or ft710Load([[buffer, name], ...])
+  window.ft710Load = (buf, name = "firmware") => load((Array.isArray(buf) ? buf : [[buf, name]]).map(([b, n]) => ({ name: n, arrayBuffer: async () => b })));
 
   drop.onclick = () => file.click();
   drop.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); file.click(); } };
-  file.onchange = () => { if (file.files[0]) load(file.files[0]); file.value = ""; };
+  file.onchange = () => { if (file.files.length) load([...file.files]); file.value = ""; };
   for (const t of [document.body, drop]) {
     t.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("hover"); });
     t.addEventListener("dragleave", (e) => { if (e.target === drop || e.target === document.body) drop.classList.remove("hover"); });
-    t.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("hover"); const f = e.dataTransfer.files[0]; if (f) load(f); });
+    t.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("hover"); if (e.dataTransfer.files.length) load([...e.dataTransfer.files]); });
   }
 })();
 </script>
